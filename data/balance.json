@@ -1,0 +1,119 @@
+{
+  "game": {
+    "title": "КОТОГРАД",
+    "version": "1.0.0-web-prototype",
+    "start_resources": {
+      "fish": 200,
+      "catnip": 50,
+      "whiskers": 50,
+      "scrap": 0,
+      "xp": 0,
+      "energy": 100
+    },
+    "energy": {
+      "regen_per_min": 1,
+      "cap": 100,
+      "cap_bonus_per_engineer": 15
+    },
+    "fatigue": {
+      "per_raid_percent": 25,
+      "decline_per_hour_percent": 10,
+      "stats_penalty_threshold": 80,
+      "stats_penalty_percent": 20
+    },
+    "leveling": {
+      "xp_per_level": 100,
+      "slots_per_2_levels": 1
+    },
+    "daily_income_range": [520, 600],
+    "wipe_compensation_percent": 20
+  },
+  "clubs": [
+    { "id": "bandits", "name": "🔫 Бандиты", "desc": "+сила в бою", "bonus_type": "str", "bonus_value": 3 },
+    { "id": "shadows", "name": "🕶️ Теневики", "desc": "+шанс находок", "bonus_type": "loot", "bonus_value": 15 },
+    { "id": "mechanics", "name": "🛠️ Механики", "desc": "+макс. энергия", "bonus_type": "energy_cap", "bonus_value": 20 },
+    { "id": "fishermen", "name": "🎣 Рыбаки", "desc": "+ресурсы с добычи", "bonus_type": "resources", "bonus_value": 10 },
+    { "id": "murrers", "name": "🧶 Муркеры", "desc": "+реген энергии", "bonus_type": "energy_regen", "bonus_value": 1 }
+  ],
+  "starter_cats": [
+    { "id": "baron_murzzi", "name": "Барон Мурзи", "rarity": "обычный", "desc": "Капризный аристократ. Ест только свежую рыбу и лучше.", "bonus": "+3% к рыбе", "stats": { "str": 8, "agi": 5, "end": 7, "lck": 6, "ins": 4 }, "quirk": "fresh_fish_only", "image": "🐈" },
+    { "id": "shustrick", "name": "Шустрик", "rarity": "обычный", "desc": "Быстрый и ловкий. Усталость растёт на 5% быстрее.", "bonus": "+3% к добыче", "stats": { "str": 4, "agi": 9, "end": 5, "lck": 7, "ins": 5 }, "quirk": "fatigue_plus_5", "image": "🐱" },
+    { "id": "professor_lapkin", "name": "Профессор Лапкин", "rarity": "редкий", "desc": "Умный кот. -10% удачи в Помойке и на Свалке.", "bonus": "+3% к статам отряда", "stats": { "str": 4, "agi": 5, "end": 6, "lck": 6, "ins": 9 }, "quirk": "luck_minus_10_dump_scrapyard", "image": "🎓" }
+  ],
+  "companions": [
+    { "id": "vasya_dvorovoy", "name": "Васька-Дворовый", "rarity": "обычный", "cost_fish": 150, "stats": { "str": 6, "agi": 6, "end": 6, "lck": 5, "ins": 5 }, "image": "🐈" },
+    { "id": "musya_khvostusya", "name": "Муся-Хвостуся", "rarity": "обычный", "cost_fish": 160, "stats": { "str": 5, "agi": 7, "end": 5, "lck": 6, "ins": 6 }, "image": "🐱" },
+    { "id": "ryzhik_plut", "name": "Рыжик-Плут", "rarity": "обычный", "cost_fish": 170, "stats": { "str": 5, "agi": 6, "end": 6, "lck": 8, "ins": 4 }, "image": "🦊" },
+    { "id": "belyash", "name": "Беляш", "rarity": "редкий", "cost_fish": 350, "stats": { "str": 8, "agi": 7, "end": 7, "lck": 7, "ins": 6 }, "image": "🥟" },
+    { "id": "sonya_nochnitsa", "name": "Соня-Ночница", "rarity": "редкий", "cost_fish": 380, "stats": { "str": 6, "agi": 8, "end": 6, "lck": 8, "ins": 7 }, "image": "🌙" },
+    { "id": "felix_lovkach", "name": "Феликс-Ловкач", "rarity": "редкий", "cost_fish": 400, "stats": { "str": 6, "agi": 9, "end": 5, "lck": 9, "ins": 5 }, "image": "🎯" },
+    { "id": "matilda", "name": "Матильда", "rarity": "эпический", "cost_fish": 750, "stats": { "str": 10, "agi": 8, "end": 9, "lck": 7, "ins": 8 }, "image": "👸" },
+    { "id": "grom_klyk", "name": "Гром-Клык", "rarity": "эпический", "cost_fish": 800, "stats": { "str": 12, "agi": 6, "end": 10, "lck": 6, "ins": 7 }, "image": "🐯" },
+    { "id": "luna_vedma", "name": "Луна-Ведьма", "rarity": "эпический", "cost_fish": 820, "stats": { "str": 7, "agi": 8, "end": 7, "lck": 10, "ins": 11 }, "image": "🔮" },
+    { "id": "archibald_iii", "name": "Арчибальд III", "rarity": "легендарный", "cost_fish": 2000, "salary_per_day": 20, "desc": "Без снаряжения -30% к бонусам.", "stats": { "str": 15, "agi": 10, "end": 15, "lck": 15, "ins": 15 }, "image": "👑", "premium": false },
+    { "id": "star_cat", "name": "Звёздный Кот", "rarity": "легендарный", "cost_fish": 5000, "salary_per_day": 0, "desc": "Мистический питомец.", "stats": { "str": 20, "agi": 20, "end": 20, "lck": 20, "ins": 20 }, "image": "✨" },
+    { "id": "sphinx_oracle", "name": "Сфинкс-Оракул", "rarity": "премиум", "cost_catnip": 500, "desc": "Щит от вайпа, без капризов.", "stats": { "str": 10, "agi": 10, "end": 10, "lck": 10, "ins": 10 }, "image": "🐾", "premium": true }
+  ],
+  "npc_types": [
+    { "id": "brute", "name": "Громила", "hire_cost": 150, "salary_per_day": 35, "bonus_str": 15, "image": "💪" },
+    { "id": "hunter", "name": "Ловчий", "hire_cost": 180, "salary_per_day": 40, "bonus_loot_pct": 12, "image": "🏹" },
+    { "id": "engineer", "name": "Инженер", "hire_cost": 200, "salary_per_day": 45, "bonus_energy_cap": 15, "image": "🔧" },
+    { "id": "trader", "name": "Барыга", "hire_cost": 220, "salary_per_day": 50, "bonus_sell_pct": 15, "image": "💰" },
+    { "id": "scout", "name": "Разведчик", "hire_cost": 160, "salary_per_day": 40, "secret_room_chance": 0.25, "image": "🔍" },
+    { "id": "wanderer", "name": "Шатун", "hire_cost": 250, "salary_per_day": 55, "temp_npc_chance": 0.25, "temp_npc_interval_hours": 24, "image": "🧳" }
+  ],
+  "foods": [
+    { "id": "dead_fish", "name": "Дохлая рыбка", "cost_fish": 20, "cost_scrap": 2, "mult": 0.5, "desc": "Дешёвый корм, слабо лечит." },
+    { "id": "fresh_fish", "name": "Свежая рыба", "cost_fish": 45, "cost_scrap": 5, "mult": 1.0, "desc": "Стандартный корм." },
+    { "id": "canned_food", "name": "Консервы", "cost_fish": 80, "cost_scrap": 9, "mult": 1.5, "desc": "Питательный корм." },
+    { "id": "dorado", "name": "Дорадо", "cost_fish": 160, "cost_catnip": 25, "mult": 2.5, "desc": "Элитный корм. -5% шанс вайпа на 1 вылазку.", "wipe_reduce": 0.05 }
+  ],
+  "locations": [
+    { "id": "yard", "name": "🏠 Двор", "min_level": 1, "danger": 0, "wipe": false, "time_min": 10, "energy_cost": 20, "fish_min": 120, "fish_max": 160, "features": ["Обучение, безопасно"] },
+    { "id": "dump", "name": "🗑️ Помойка", "min_level": 2, "danger": 1, "wipe": false, "time_min": 12, "energy_cost": 25, "fish_min": 150, "fish_max": 200, "features": ["Скрап, усы"] },
+    { "id": "attic", "name": "🏚️ Чердаки", "min_level": 4, "danger": 2, "wipe": false, "time_min": 15, "energy_cost": 25, "fish_min": 180, "fish_max": 240, "features": ["Ловушки, усы"] },
+    { "id": "market", "name": "🐟 Рынок", "min_level": 5, "danger": 2, "wipe": false, "time_min": 15, "energy_cost": 25, "fish_min": 220, "fish_max": 290, "features": ["Корма"] },
+    { "id": "basement", "name": "🕳️ Подвал", "min_level": 7, "danger": 3, "wipe": true, "time_min": 20, "energy_cost": 30, "fish_min": 260, "fish_max": 340, "features": ["Волшебная пуговица"] },
+    { "id": "scrapyard", "name": "🚛 Свалка", "min_level": 10, "danger": 4, "wipe": true, "time_min": 22, "energy_cost": 30, "fish_min": 310, "fish_max": 410, "features": ["Шерстяной оберег, находки"] },
+    { "id": "roofs", "name": "🌙 Крыши", "min_level": 13, "danger": 4, "wipe": true, "time_min": 25, "energy_cost": 35, "fish_min": 380, "fish_max": 490, "features": ["Звёздный глаз, усы"] },
+    { "id": "castle", "name": "🏰 Замок Хозяина", "min_level": 18, "danger": 5, "wipe": true, "time_min": 30, "energy_cost": 40, "fish_min": 480, "fish_max": 650, "features": ["Находки, 🌿 Мята, Босс"] }
+  ],
+  "events": [
+    { "id": "cat_in_trash", "name": "Кот в мусорке", "type": "choice", "desc": "Вы нашли голодного котёнка в мусорке. покормить?", "options": [ { "text": "Покормить (50 🐟)", "cost_fish": 50, "reward_fish": 100, "reward_catnip": 0 }, { "text": "Пройти мимо", "cost_fish": 0, "reward_fish": 0, "reward_catnip": 0 } ] },
+    { "id": "catnip_smell", "name": "Запах мяты", "type": "choice", "desc": "Сюда тянет запахом кошачьей мяты.", "options": [ { "text": "Собрать (10 🌿)", "cost_fish": 0, "reward_fish": 0, "reward_catnip": 10 }, { "text": "Игнорировать", "cost_fish": 0, "reward_fish": 0, "reward_catnip": 0 } ] },
+    { "id": "ghost", "name": "Призрак", "type": "choice", "desc": "На крыше зашевелился призрачный кот.", "options": [ { "text": "Поговорить", "cost_fish": 0, "reward_fish": 50, "reward_catnip": 5 }, { "text": "Сбежать", "cost_fish": 0, "reward_fish": 0, "reward_catnip": 0 } ] }
+  ],
+  "artifacts": [
+    { "id": "magic_button", "name": "Волшебная пуговица", "type": "artefact", "desc": "Легендарный артефакт. Нельзя купить.", "image": "🔘" },
+    { "id": "star_eye", "name": "Звёздный глаз", "type": "artefact", "desc": "Мистический артефакт. Нельзя купить.", "image": "👁️" },
+    { "id": "wool_charm", "name": "Шерстяной оберег", "type": "artefact", "desc": "Оберег из шерсти. Нельзя купить.", "image": "🧶" },
+    { "id": "golden_fish", "name": "Золотая рыбка", "type": "find", "desc": "+1 уровень коту.", "image": "🐟" },
+    { "id": "nine_lives_charm", "name": "Оберег девятой жизни", "type": "find", "desc": "Полный щит от вайпа на 1 вылазку.", "image": "🛡️" },
+    { "id": "lucky_rod", "name": "Счастливая удочка", "type": "find", "desc": "×3 к добыче 🐟 на вылазку.", "image": "🎣" },
+    { "id": "royal_catnip", "name": "Королевский куст мяты", "type": "find", "desc": "+35 🌿.", "image": "🌿" }
+  ],
+  "gear": [
+    { "id": "collar", "name": "Ошейник", "slot": "neck", "cost_fish": 100, "bonus_str": 2, "image": "🔔" },
+    { "id": "bow", "name": "Бант", "slot": "neck", "cost_fish": 120, "bonus_lck": 3, "image": "🎀" },
+    { "id": "boots", "name": "Ботинки", "slot": "paws", "cost_fish": 150, "bonus_agi": 3, "image": "👢" },
+    { "id": "armor", "name": "Бронежилет", "slot": "body", "cost_fish": 200, "bonus_end": 4, "image": "🛡️" },
+    { "id": "glasses", "name": "Очки", "slot": "face", "cost_fish": 180, "bonus_ins": 3, "image": "👓" }
+  ],
+  "shop_items": [
+    { "id": "whiskers_pack", "name": "Усы (хил)", "type": "consumable", "cost_fish": 30, "amount": 5, "desc": "Восстанавливает HP котов." },
+    { "id": "energy_milk", "name": "Энерго-молоко", "type": "consumable", "cost_catnip": 10, "amount": 50, "desc": "+50 ⚡ энергии." },
+    { "id": "case_key", "name": "Ключ кейса", "type": "key", "cost_catnip": 25, "amount": 1, "desc": "Открывает кейс с лутом." }
+  ],
+  "global_event": {
+    "id": "rain_with_tails",
+    "name": "Дождь с хвостами",
+    "duration_min": 60,
+    "fish_multiplier": 2.0,
+    "case_chance_bonus": 0.2,
+    "desc": "×2 к добыче 🐟, повышенный шанс кейсов."
+  },
+  "wipe_formula": { "base": 0.02, "danger_coeff": 0.08, "luck_coeff": 0.004, "instinct_coeff": 0.003 },
+  "heal_formula": { "hp_per_whisker": 10 },
+  "premium": { "debuff_percent": 50, "debuff_hours": 24, "loot_keep_percent": 30 },
+  "easter_egg": { "name": "Прожарка", "input_value": "4", "reward": "все три стартовых кота" }
+}

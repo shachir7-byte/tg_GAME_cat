@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>КОТОГРАД — Web-прототип</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <div id="desktop-hint" class="desktop-hint">Максимально удобно на мобильном (ширина 400px)</div>
+
+  <div class="app-wrap desktop" id="app">
+    <!-- Telegram шапка -->
+    <div class="tg-header">
+      <div class="left">
+        <div class="avatar">🐱</div>
+        <div class="title">КОТОГРАД</div>
+      </div>
+      <div class="right" id="tg-event-badge"></div>
+    </div>
+
+    <!-- Ресурсы (липкая полоса) -->
+    <div class="resources-bar" id="tg-resources"></div>
+
+    <!-- Основная область (чат) -->
+    <div class="main" id="tg-main">
+      <div id="tg-message"></div>
+    </div>
+
+    <!-- Inline-клавиатура -->
+    <div class="keyboard-container" id="tg-keyboard"></div>
+
+    <!-- Поле ввода (строка чата) -->
+    <div class="input-area">
+      <input type="text" id="tg-input" placeholder="" maxlength="60" autocomplete="off" autocorrect="off" autocapitalize="words" />
+      <button class="send" id="tg-send">→</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import App from './js/app.js';
+
+    // ждём готовности DOM
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startApp);
+    } else {
+      startApp();
+    }
+
+    function startApp() {
+      const app = new App();
+
+      // кнопка отправки ввода
+      const sendBtn = document.getElementById('tg-send');
+      const input = document.getElementById('tg-input');
+
+      const submitInput = () => {
+        // определяем режим ввода из renderer
+        const mode = app.renderer.inputMode;
+        const cb = mode === 'nick' ? 'nick' : mode === 'easter' ? 'easter' : null;
+        if (!cb) return;
+        app.handleInput(cb, input.value.trim());
+      };
+
+      sendBtn.addEventListener('click', submitInput);
+
+      // глобальная обработка действий (renderer вызывает app.handleAction через closure)
+      window.__kotogradApp = app;
+    }
+  </script>
+</body>
+</html>
