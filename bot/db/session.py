@@ -1,3 +1,4 @@
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
 from bot.config import DATABASE_URL
@@ -15,3 +16,11 @@ async def get_session() -> AsyncSession:
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Безопасная миграция для существующих SQLite БД
+        if engine.dialect.name == "sqlite":
+            await conn.execute(text("PRAGMA journal_mode=WAL"))
+            await conn.execute(text("PRAGMA synchronous=NORMAL"))
+            cols_res = await conn.execute(text("PRAGMA table_info(players)"))
+            col_names = {row[1] for row in cols_res.fetchall()}
+            if "state_json" not in col_names:
+                await conn.execute(text("ALTER TABLE players ADD COLUMN state_json JSON"))

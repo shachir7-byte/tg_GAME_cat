@@ -1,25 +1,45 @@
 import asyncio
+import copy
 import logging
-import json
+from logging.handlers import RotatingFileHandler
 import os
-from datetime import timezone, timedelta
-
-from aiogram import Bot, Dispatcher
-from aiogram.types import TelegramObject
-from aiogram.dispatcher.middlewares.base import BaseMiddleware
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
+import time
 from zoneinfo import ZoneInfo
 
-from bot.config import BOT_TOKEN, DATABASE_URL
-from bot.db.session import engine, AsyncSessionLocal, init_db
-from bot.engine.state import load_balance, create_initial_state, sync_state
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.dispatcher.middlewares.base import BaseMiddleware
+from aiogram.enums import ParseMode
+from aiogram.types import TelegramObject
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import select
 
+from bot.config import BOT_TOKEN
+from bot.db.models import Player
+from bot.db.session import AsyncSessionLocal, init_db
+from bot.engine.state import load_balance
 from bot.handlers import start, menu, locations, raid, companions, shop, npc, inventory, profile, shop_buy
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BALANCE_PATH = os.path.join(ROOT_DIR, "data", "balance.json")
+LOG_DIR = os.path.join(ROOT_DIR, "logs")
+os.makedirs(LOG_DIR, exist_ok=True)
 
-BALANCE_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "balance.json")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        RotatingFileHandler(
+            os.path.join(LOG_DIR, "bot.log"),
+            maxBytes=10 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        ),
+    ],
+)
+logger = logging.getLogger(__name__)
 
 
 class ContextMiddleware(BaseMiddleware):
@@ -41,39 +61,48 @@ def msk_tz():
     return ZoneInfo("Europe/Moscow")
 
 
-async def trigger_rain_event(bot: Bot):
-    from bot.db.models import Player
-    from sqlalchemy import select
+async def trigger_rain_event(bot: Bot, balance: dict):
+    ev_cfg = balance.get("global_event", {})
+    if not ev_cfg:
+        return
+    now_ms = int(time.time() * 1000)
+    dur_ms = ev_cfg.get("duration_min", 60) * 60 * 1000
+    ev_payload = {
+        "id": ev_cfg.get("id", "rain_with_tails"),
+        "name": ev_cfg.get("name", "Дождь с хвостами"),
+        "started_at": now_ms,
+        "expires_at": now_ms + dur_ms,
+    }
     async with AsyncSessionLocal() as session:
         res = await session.execute(select(Player))
         players = res.scalars().all()
-        now_ms = int(__import__("time").time() * 1000)
-        dur_ms = BALANCE.get("global_event", {}).get("duration_min", 60) * 60 * 1000
         for p in players:
-            # загружаем состояние игрока из БД (упрощённо через JSON в памяти не хранится, ставим флаг)
-            pass
-        # Для прототипа рассылаем уведомление всем игрокам
+            if p.state_json:
+                sd = copy.deepcopy(p.state_json)
+                sd["global_event"] = dict(ev_payload)
+                p.state_json = sd
+        await session.commit()
         for p in players:
             try:
-                await bot.send_message(p.user_id, "🐾 Начался «Дождь с хвостами»! ×2 к добыче 🐟 в течение 60 мин.")
-            except Exception:
-                pass
+                await bot.send_message(
+                    p.user_id,
+                    f"🐾 Начался «{ev_payload['name']}»! ×{ev_cfg.get('fish_multiplier', 2)} к добыче 🐟 в течение {ev_cfg.get('duration_min', 60)} мин.",
+                )
+            except Exception as e:
+                logger.warning("Не удалось отправить уведомление игроку %s: %s", p.user_id, e)
 
 
-async def on_startup(bot: Bot):
+async def on_startup(bot: Bot, balance: dict):
     await init_db()
-    balance = load_balance(BALANCE_PATH)
-    # расписание дождя с хвостами 13:00 и 19:00 МСК
     tz = msk_tz()
-    scheduler.add_job(trigger_rain_event, "cron", hour=13, minute=0, timezone=tz, args=[bot])
-    scheduler.add_job(trigger_rain_event, "cron", hour=19, minute=0, timezone=tz, args=[bot])
-    scheduler.start()
-    logger.info("Бот запущен. APScheduler активен.")
+    if not scheduler.running:
+        scheduler.add_job(trigger_rain_event, "cron", hour=13, minute=0, timezone=tz, args=[bot, balance], id="rain_13", replace_existing=True)
+        scheduler.add_job(trigger_rain_event, "cron", hour=19, minute=0, timezone=tz, args=[bot, balance], id="rain_19", replace_existing=True)
+        scheduler.start()
+    logger.info("Бот КОТОГРАД запущен. APScheduler активен.")
 
 
-async def main():
-    balance = load_balance(BALANCE_PATH)
-    bot = Bot(token=BOT_TOKEN)
+def build_dispatcher(balance: dict) -> Dispatcher:
     dp = Dispatcher()
     dp.message.middleware(ContextMiddleware(balance))
     dp.callback_query.middleware(ContextMiddleware(balance))
@@ -88,9 +117,25 @@ async def main():
     dp.include_router(npc.router)
     dp.include_router(inventory.router)
     dp.include_router(profile.router)
+    return dp
 
-    await on_startup(bot)
-    await dp.start_polling(bot, balance=balance)
+
+async def main():
+    balance = load_balance(BALANCE_PATH)
+    session = AiohttpSession(timeout=60.0)
+    bot = Bot(
+        token=BOT_TOKEN,
+        session=session,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dp = build_dispatcher(balance)
+    try:
+        await on_startup(bot, balance)
+        await dp.start_polling(bot, request_timeout=60)
+    finally:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
+        await bot.session.close()
 
 
 if __name__ == "__main__":

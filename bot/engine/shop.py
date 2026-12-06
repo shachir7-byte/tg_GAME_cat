@@ -10,8 +10,8 @@ def get_shop_inventory(state: dict, balance: dict, shop_items: list, now: int = 
     return rotate_shop_if_needed(state, balance, shop_items, now)
 
 
-def buy_item(state: dict, item: dict) -> dict:
-    return _econ_buy(state, item)
+def buy_item(state: dict, item: dict, balance: dict = None) -> dict:
+    return _econ_buy(state, item, balance or {})
 
 
 def time_to_rotation(state: dict, now: int = None) -> dict:

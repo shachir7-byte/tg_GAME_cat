@@ -87,14 +87,15 @@ def _has_dorado(state: dict, balance: dict) -> bool:
     return False
 
 
-def _handle_wipe(state: dict, team: list, fish_gained: int, balance: dict, used_nine_lives: bool) -> None:
+def _handle_wipe(state: dict, team: list, fish_gained: int, balance: dict, used_nine_lives: bool) -> List[dict]:
     state["wipe_count"] = state.get("wipe_count", 0) + 1
     if used_nine_lives:
         idx = next((i for i, it in enumerate(state.get("inventory", [])) if it.get("item_id") == "nine_lives_charm"), None)
         if idx is not None:
             state["inventory"].pop(idx)
-        return
+        return []
     survivors = []
+    lost = []
     for cat in team:
         if cat.get("is_owner"):
             survivors.append(cat)
@@ -102,11 +103,14 @@ def _handle_wipe(state: dict, team: list, fish_gained: int, balance: dict, used_
         elif cat.get("premium"):
             cat["premium_debuff_ends_at"] = int(time.time() * 1000) + balance.get("premium", {}).get("debuff_hours", 24) * HOUR
             survivors.append(cat)
+        else:
+            lost.append(cat)
     state["companions"] = [c for c in state.get("companions", []) if any(s.get("id") == c.get("id") for s in survivors)]
     if state.get("owner_cat"):
         oc = next((s for s in survivors if s.get("id") == state["owner_cat"].get("id")), None)
         state["owner_cat"] = oc or state["owner_cat"]
     state["catnip"] = state.get("catnip", 0) + int(fish_gained * 0.01 * balance.get("game", {}).get("wipe_compensation_percent", 20))
+    return lost
 
 
 def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
@@ -193,28 +197,30 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
         for c in team:
             c["fatigue"] = min(100, c.get("fatigue", 0) + 5)
 
+    lost_companions: List[dict] = []
     if not wiped:
         base_fish = _rand_int(location.get("fish_min", 0), location.get("fish_max", 100))
         fish_gained += int(base_fish * fm)
         state["fish"] = state.get("fish", 0) + fish_gained
         xp_gained += 20 + random.randint(0, 20)
         state["player_xp"] = state.get("player_xp", 0) + xp_gained
-        for l in loot:
+        for idx, l in enumerate(loot):
             state.setdefault("inventory", []).append({
-                "id": f"{l['item_id']}_{int(time.time() * 1000)}",
+                "id": f"{l['item_id']}_{int(time.time() * 1000)}_{idx}",
                 "item_id": l["item_id"],
                 "name": l["name"],
                 "image": l["image"],
                 "type": l["type"],
                 "amount": 1,
             })
-        while state["player_xp"] >= balance.get("game", {}).get("leveling", {}).get("xp_per_level", 100) * state.get("player_level", 1):
-            state["player_xp"] -= balance["game"]["leveling"]["xp_per_level"] * state["player_level"]
+        xp_per_level = balance.get("game", {}).get("leveling", {}).get("xp_per_level", 100)
+        while state["player_xp"] >= xp_per_level * state.get("player_level", 1):
+            state["player_xp"] -= xp_per_level * state["player_level"]
             state["player_level"] = state.get("player_level", 1) + 1
         state["scrap"] = state.get("scrap", 0) + _rand_int(2, 8)
         state["total_raids"] = state.get("total_raids", 0) + 1
     else:
-        _handle_wipe(state, team, fish_gained, balance, nl_used)
+        lost_companions = _handle_wipe(state, team, fish_gained, balance, nl_used)
 
     state["last_updated"] = int(time.time() * 1000)
     return {
@@ -228,4 +234,5 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
         "location": location,
         "rooms": rooms,
         "usedNineLives": nl_used,
+        "lostCompanions": lost_companions,
     }

@@ -1,5 +1,6 @@
 aiogram>=3.0.0
-SQLAlchemy>=2.0.0
+SQLAlchemy[asyncio]>=2.0.0
+greenlet
 aiosqlite
 python-dotenv
 APScheduler

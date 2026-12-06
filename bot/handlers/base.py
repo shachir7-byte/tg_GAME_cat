@@ -1,6 +1,7 @@
 from aiogram.types import Message, CallbackQuery
+from aiogram.exceptions import TelegramBadRequest
 
-MAX_TEXT = 600
+MAX_TEXT = 3500
 
 
 def esc(t: str) -> str:
@@ -14,14 +15,22 @@ def clamp_text(text: str) -> str:
     return t
 
 
-async def send_screen(target: Message | CallbackQuery, text: str, keyboard=None, edit: bool = False):
+async def send_screen(target: Message | CallbackQuery, text: str, keyboard=None, edit: bool = True):
     t = clamp_text(text)
     if isinstance(target, CallbackQuery):
         msg = target.message
-        if edit:
-            await msg.edit_text(t, reply_markup=keyboard, parse_mode="HTML")
-        else:
-            await msg.answer(t, reply_markup=keyboard, parse_mode="HTML")
-        await target.answer()
+        if msg is not None:
+            if edit:
+                try:
+                    await msg.edit_text(t, reply_markup=keyboard, parse_mode="HTML")
+                except TelegramBadRequest as e:
+                    if "message is not modified" not in str(e).lower():
+                        await msg.answer(t, reply_markup=keyboard, parse_mode="HTML")
+            else:
+                await msg.answer(t, reply_markup=keyboard, parse_mode="HTML")
+        try:
+            await target.answer()
+        except Exception:
+            pass
     else:
         await target.answer(t, reply_markup=keyboard, parse_mode="HTML")

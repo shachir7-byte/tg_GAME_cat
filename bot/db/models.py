@@ -26,6 +26,7 @@ class Player(Base):
     starter_picked: Mapped[bool] = mapped_column(Boolean, default=False)
     easter_used: Mapped[bool] = mapped_column(Boolean, default=False)
     shop_last_rotation: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    state_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     companions: Mapped[list["Companion"]] = relationship(back_populates="player", cascade="all, delete-orphan")

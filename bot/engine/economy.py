@@ -84,14 +84,23 @@ def buy_shop_item(state: dict, item: dict, balance: dict) -> dict:
         state["fish"] -= item["cost_fish"]
     if item.get("cost_catnip") is not None:
         state["catnip"] -= item["cost_catnip"]
-    for _ in range(item.get("amount", 1)):
-        state.setdefault("inventory", []).append({
-            "id": f"{item['id']}_{int(time.time() * 1000)}_{_}",
-            "item_id": item["id"],
-            "name": item["name"],
-            "type": item.get("type", "consumable"),
-            "amount": 1,
-        })
+
+    item_id = item.get("id")
+    amount = item.get("amount", 1)
+    if item_id == "whiskers_pack":
+        state["whiskers"] = state.get("whiskers", 0) + amount
+    elif item_id == "energy_milk":
+        cap = state.get("energy_cap") or balance.get("energy", {}).get("cap", 100)
+        state["energy"] = min(cap, state.get("energy", 0) + amount)
+    else:
+        for idx in range(amount):
+            state.setdefault("inventory", []).append({
+                "id": f"{item_id}_{int(time.time() * 1000)}_{idx}",
+                "item_id": item_id,
+                "name": item["name"],
+                "type": item.get("type", "consumable"),
+                "amount": 1,
+            })
     return {"ok": True}
 
 

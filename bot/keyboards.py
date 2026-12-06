@@ -7,15 +7,23 @@ def build_keyboard(buttons: list, cols: int = 1, show_nav: bool = True, on_back:
 
     def push():
         if current:
-            rows.append(current)
+            rows.append(list(current))
             current.clear()
 
     for btn in buttons:
-        current.append(btn)
-        if cols == 2 and len(current) == 2:
-            push()
-        if cols == 1:
-            push()
+        if isinstance(btn, (list, tuple)):
+            for b in btn:
+                current.append(b)
+                if cols == 2 and len(current) == 2:
+                    push()
+                if cols == 1:
+                    push()
+        else:
+            current.append(btn)
+            if cols == 2 and len(current) == 2:
+                push()
+            if cols == 1:
+                push()
     if current:
         push()
 
