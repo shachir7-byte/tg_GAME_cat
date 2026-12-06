@@ -66,8 +66,8 @@
 
 6. **`[CRIT]` Бот перезапускался каждые 60 сек и не отвечал (`TelegramNetworkError: Request timeout error`)**
    - *Симптом:* В `bot.log` каждую минуту `Start polling` → `Polling stopped`, в `journalctl`: `TelegramNetworkError: HTTP Client says - Request timeout error` на `bot.get_me()`.
-   - *Причина:* На сервере `Barabashka` прямое соединение до `api.telegram.org` не проходит без локального прокси, а `PROXY_URL` не был прописан в `.env` и `AiohttpSession`.
-   - *Фикс:* Добавлен `PROXY_URL` (и `ADMIN_ID=720293880`) в `bot/config.py`, `AiohttpSession(proxy=PROXY_URL)` в `bot/main.py`, а в `.env` на сервере прописан `PROXY_URL=http://192.168.0.98:7897`.
+   - *Причина:* На сервере `Barabashka` прямое соединение до `api.telegram.org` не проходит без локального прокси, а `PROXY_URL` не был прописан в `.env` и `AiohttpSession`. При включении прокси также требуется пакет `aiohttp-socks` (`RuntimeError: install aiohttp-socks`).
+   - *Фикс:* Добавлен `PROXY_URL` (и `ADMIN_ID=720293880`) в `bot/config.py`, `AiohttpSession(proxy=PROXY_URL)` в `bot/main.py`, `aiohttp-socks` в `requirements.txt`, а в `.env` на сервере прописан `PROXY_URL=http://192.168.0.98:7897`.
 
 7. **`[SEC]` Защита регистрации и уникальность никнеймов**
    - *Задача:* Исключить дубликаты ников в мультиплеере, XSS/HTML/SQLi-атаки через ник, нецензурную лексику и захват системных/нетрогаемых имён.
