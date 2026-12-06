@@ -24,3 +24,11 @@ async def init_db():
             col_names = {row[1] for row in cols_res.fetchall()}
             if "state_json" not in col_names:
                 await conn.execute(text("ALTER TABLE players ADD COLUMN state_json JSON"))
+            if "nickname_lower" not in col_names:
+                await conn.execute(text("ALTER TABLE players ADD COLUMN nickname_lower VARCHAR(100)"))
+                await conn.execute(
+                    text("UPDATE players SET nickname_lower = LOWER(nickname) WHERE nickname IS NOT NULL AND nickname_lower IS NULL")
+                )
+            await conn.execute(
+                text("CREATE UNIQUE INDEX IF NOT EXISTS ix_players_nickname_lower ON players (nickname_lower)")
+            )

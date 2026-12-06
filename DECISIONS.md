@@ -18,7 +18,12 @@
 
 ## ✅ Реализация (что уже реализовано и должно работать)
 
-- **[2026-12-07 | MVP + Antigravity]** **Онбординг и профиль:** `/start` (ник / случайный ник → выбор клуба → выбор стартового кота или пасхалка «Прожарка» на цифру `4`), повторный `/start` открывает меню без потери прогресса, `/reset` сбрасывает сохранение.
+- **[2026-12-07 | MVP + Antigravity]** **Онбординг и профиль:** `/start` (уникальный никнейм с проверкой по БД и анти-инъекционным фильтром / случайный ник → выбор клуба → выбор стартового кота или пасхалка «Прожарка» на цифру `4`), повторный `/start` открывает меню без потери прогресса, `/reset` сбрасывает сохранение.
+- **[2026-12-07 | Antigravity]** **Система никнеймов (`bot/engine/nicknames.py`, `data/nicknames_rules.json`):**
+  - Уникальность без учёта регистра в БД (`players.nickname_lower` с `UNIQUE` индексом + проверка до сохранения).
+  - Разрешены только `3–20` символов (`А-Яа-яЁё`, `A-Za-z`, `0-9`, `_`, `-`, минимум 1 буква, без пробелов, спецсимволов, управляющих символов, `--`/`__`).
+  - База нетрогаемых/зарезервированных ников (`admin`, `котоград`, `support`, `antigravity`, `root` и т.д. с защитой от омоглифов и leetspeak вроде `аdmin`, `4dm1n`) и фильтр запрещённых слов.
+- **[2026-12-07 | Antigravity]** **Админ-панель (`bot/handlers/admin.py`, `ADMIN_ID=720293880`):** `/admin` и кнопка `🛠 Админ-панель` в меню (строго для `ADMIN_IDS`), встроенные автотесты и диагностика (БД, Telegram API/прокси, APScheduler, тесты ников, smoke-тест движка), админ-привилегии (`+1000 🐟`, `+500 🌿`, `+100 ✂️`, `⚡`, `+1 уровень`, лечение котов), список игроков, тестер ников, ручной запуск ивента «Дождь с хвостами» и рассылка.
 - **[2026-12-07 | Antigravity]** **Персистентность в SQLite (`kotograd.db`):** `bot/engine/persistence.py` (`load_player_state` / `save_player_state`), хранение полного стейта в `players.state_json` + синхронизация скалярных полей `Player`, режим `WAL`, автомиграция колонки `state_json` в `init_db()`.
 - **[2026-12-07 | Antigravity]** **Игровой цикл:**
   - Локации и вылазки (`screen_locations` → `raid_confirm_*` → `raid_start_*`, комнаты, лут, опыт, уровни, вайп и оберег 9-й жизни).
@@ -57,7 +62,16 @@
 5. **`[BUILD]` Деплой на Linux (`Barabashka`): права `scp` и отсутствие `greenlet`**
    - *Симптом 1:* После `scp -r` с Windows на Linux `compileall` падал с `PermissionError: 'bot/__pycache__'`. Фикс: `chmod -R u+rwX bot data tests`.
    - *Симптом 2:* Чистый `venv` на Ubuntu упал на импорте SQLAlchemy asyncio (`No module named 'greenlet'`). Фикс: в `requirements.txt` закреплены `SQLAlchemy[asyncio]>=2.0.0` и `greenlet`.
-   - *Верификация:* `compileall` + `unittest` (`4/4 OK`) на локальной машине и на сервере; запущен `cat_bot_ai.service` (`active (running)`), в `logs/bot.log` подтверждён `Start polling`.
+   - *Верификация:* `compileall` + `unittest` (`4/4 OK`) на локальной машине и на сервере; запущен `cat_bot_ai.service` (`active (running)`).
+
+6. **`[CRIT]` Бот перезапускался каждые 60 сек и не отвечал (`TelegramNetworkError: Request timeout error`)**
+   - *Симптом:* В `bot.log` каждую минуту `Start polling` → `Polling stopped`, в `journalctl`: `TelegramNetworkError: HTTP Client says - Request timeout error` на `bot.get_me()`.
+   - *Причина:* На сервере `Barabashka` прямое соединение до `api.telegram.org` не проходит без локального прокси, а `PROXY_URL` не был прописан в `.env` и `AiohttpSession`.
+   - *Фикс:* Добавлен `PROXY_URL` (и `ADMIN_ID=720293880`) в `bot/config.py`, `AiohttpSession(proxy=PROXY_URL)` в `bot/main.py`, а в `.env` на сервере прописан `PROXY_URL=http://192.168.0.98:7897`.
+
+7. **`[SEC]` Защита регистрации и уникальность никнеймов**
+   - *Задача:* Исключить дубликаты ников в мультиплеере, XSS/HTML/SQLi-атаки через ник, нецензурную лексику и захват системных/нетрогаемых имён.
+   - *Фикс:* Введена нормализация NFKC + строгий whitelist в `nicknames.py`, проверка омоглифов, уникальная колонка `nickname_lower` в SQLite.
 
 ---
 

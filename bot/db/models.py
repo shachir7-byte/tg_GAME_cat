@@ -10,6 +10,7 @@ class Player(Base):
 
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     nickname: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    nickname_lower: Mapped[Optional[str]] = mapped_column(String(100), unique=True, index=True, nullable=True)
     club: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     player_level: Mapped[int] = mapped_column(Integer, default=1)
     player_xp: Mapped[int] = mapped_column(Integer, default=0)

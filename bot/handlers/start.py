@@ -1,14 +1,20 @@
-import random
 import time
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 from aiogram.filters import CommandStart, Command
+from sqlalchemy.exc import IntegrityError
 
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.engine.state import create_initial_state, create_companion
 from bot.engine.persistence import load_player_state, save_player_state
+from bot.engine.nicknames import (
+    validate_nickname,
+    is_nickname_taken,
+    pick_unique_random_nickname,
+    load_nickname_rules,
+)
 from bot.handlers.base import send_screen, esc
 
 router = Router()
@@ -18,6 +24,16 @@ class OnboardingStates(StatesGroup):
     NICK = State()
     CLUB = State()
     STARTER = State()
+
+
+def _intro_text() -> str:
+    rules = load_nickname_rules()
+    desc = rules.get("allowed_description", "3–20 символов: буквы, цифры, _ и -.")
+    return (
+        "Добро пожаловать в <b>КОТОГРАД</b> 🐱\n\n"
+        "Уютный город, которым управляют коты. Для регистрации введите уникальный никнейм:\n"
+        f"<i>{esc(desc)}</i>"
+    )
 
 
 @router.message(CommandStart())
@@ -32,7 +48,7 @@ async def cmd_start(message: Message, state: FSMContext, balance: dict, db_sessi
     await state.set_state(OnboardingStates.NICK)
     await send_screen(
         message,
-        "Добро пожаловать в <b>КОТОГРАД</b> 🐱\n\nУютный город, которым управляют коты. Представьтесь:",
+        _intro_text(),
         keyboard=build_keyboard([
             [InlineKeyboardButton(text="🎲 Случайный", callback_data="nick_random")],
         ], show_nav=False),
@@ -46,7 +62,7 @@ async def cmd_reset(message: Message, state: FSMContext, balance: dict, db_sessi
     await state.set_state(OnboardingStates.NICK)
     await send_screen(
         message,
-        "Прогресс сброшен. Добро пожаловать в <b>КОТОГРАД</b> 🐱\n\nПредставьтесь:",
+        "Прогресс сброшен.\n\n" + _intro_text(),
         keyboard=build_keyboard([
             [InlineKeyboardButton(text="🎲 Случайный", callback_data="nick_random")],
         ], show_nav=False),
@@ -55,8 +71,7 @@ async def cmd_reset(message: Message, state: FSMContext, balance: dict, db_sessi
 
 @router.callback_query(F.data == "nick_random")
 async def cb_nick_random(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
-    names = ["Мурзик", "Барсик", "Вася", "Кузя", "Маркиз", "Семён", "Тимофей"]
-    nick = f"{random.choice(names)}_{random.randint(0, 99)}"
+    nick = await pick_unique_random_nickname(db_session, exclude_user_id=callback.from_user.id)
     sd = create_initial_state()
     sd["nickname"] = nick
     sd["has_seen_intro"] = True
@@ -66,17 +81,43 @@ async def cb_nick_random(callback: CallbackQuery, state: FSMContext, balance: di
 
 @router.message(OnboardingStates.NICK)
 async def msg_nick(message: Message, state: FSMContext, balance: dict, db_session):
-    if not message.text:
-        await send_screen(message, "Введите ник текстом.")
+    check = validate_nickname(message.text)
+    if not check.ok:
+        await send_screen(
+            message,
+            f"❌ {esc(check.error)}\n\nПопробуйте другой ник или нажмите «🎲 Случайный».",
+            keyboard=build_keyboard([
+                [InlineKeyboardButton(text="🎲 Случайный", callback_data="nick_random")],
+            ], show_nav=False),
+        )
         return
-    nick = message.text.strip()[:50]
-    if not nick:
-        await send_screen(message, "Введите корректный ник.")
+
+    if await is_nickname_taken(db_session, check.normalized, exclude_user_id=message.from_user.id):
+        await send_screen(
+            message,
+            f"❌ Никнейм <b>{esc(check.normalized)}</b> уже занят другим игроком.\n\nВыберите другой:",
+            keyboard=build_keyboard([
+                [InlineKeyboardButton(text="🎲 Случайный", callback_data="nick_random")],
+            ], show_nav=False),
+        )
         return
+
     sd = create_initial_state()
-    sd["nickname"] = nick
+    sd["nickname"] = check.normalized
     sd["has_seen_intro"] = True
-    await save_player_state(db_session, message.from_user.id, state, sd)
+    try:
+        await save_player_state(db_session, message.from_user.id, state, sd)
+    except IntegrityError:
+        await db_session.rollback()
+        await send_screen(
+            message,
+            "❌ Этот никнейм только что заняли. Выберите другой:",
+            keyboard=build_keyboard([
+                [InlineKeyboardButton(text="🎲 Случайный", callback_data="nick_random")],
+            ], show_nav=False),
+        )
+        return
+
     await _show_clubs(message, state, balance)
 
 

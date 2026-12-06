@@ -15,11 +15,11 @@ from aiogram.types import TelegramObject
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
 
-from bot.config import BOT_TOKEN
+from bot.config import BOT_TOKEN, PROXY_URL
 from bot.db.models import Player
 from bot.db.session import AsyncSessionLocal, init_db
 from bot.engine.state import load_balance
-from bot.handlers import start, menu, locations, raid, companions, shop, npc, inventory, profile, shop_buy
+from bot.handlers import admin, start, menu, locations, raid, companions, shop, npc, inventory, profile, shop_buy
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALANCE_PATH = os.path.join(ROOT_DIR, "data", "balance.json")
@@ -107,6 +107,7 @@ def build_dispatcher(balance: dict) -> Dispatcher:
     dp.message.middleware(ContextMiddleware(balance))
     dp.callback_query.middleware(ContextMiddleware(balance))
 
+    dp.include_router(admin.router)
     dp.include_router(start.router)
     dp.include_router(menu.router)
     dp.include_router(locations.router)
@@ -122,7 +123,13 @@ def build_dispatcher(balance: dict) -> Dispatcher:
 
 async def main():
     balance = load_balance(BALANCE_PATH)
-    session = AiohttpSession(timeout=60.0)
+    if PROXY_URL:
+        logger.info("Используем прокси: %s", PROXY_URL)
+        session = AiohttpSession(proxy=PROXY_URL)
+    else:
+        logger.info("Прямое подключение к Telegram API (PROXY_URL не задан).")
+        session = AiohttpSession()
+    session.timeout = 60.0
     bot = Bot(
         token=BOT_TOKEN,
         session=session,
@@ -131,7 +138,7 @@ async def main():
     dp = build_dispatcher(balance)
     try:
         await on_startup(bot, balance)
-        await dp.start_polling(bot, request_timeout=60)
+        await dp.start_polling(bot, polling_timeout=30, request_timeout=60)
     finally:
         if scheduler.running:
             scheduler.shutdown(wait=False)

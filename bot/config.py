@@ -3,8 +3,14 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///kotograd.db")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///kotograd.db").strip()
+PROXY_URL = os.getenv("PROXY_URL", "").strip()
+ADMIN_IDS = {
+    int(x.strip())
+    for x in os.getenv("ADMIN_ID", "").split(",")
+    if x.strip().isdigit()
+}
 
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN not set in .env")

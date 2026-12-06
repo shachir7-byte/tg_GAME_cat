@@ -65,7 +65,9 @@ async def save_player_state(
         db_session.add(player)
 
     club = snapshot.get("club")
-    player.nickname = snapshot.get("nickname")
+    nick = snapshot.get("nickname")
+    player.nickname = nick
+    player.nickname_lower = nick.lower() if isinstance(nick, str) and nick else None
     player.club = club.get("id") if isinstance(club, dict) else club
     player.player_level = int(snapshot.get("player_level", 1))
     player.player_xp = int(snapshot.get("player_xp", 0))

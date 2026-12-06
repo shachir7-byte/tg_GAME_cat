@@ -37,14 +37,18 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
         if ge:
             text += f"\n\n🐾 {esc(balance.get('global_event', {}).get('name', ''))} активен"
 
-    keyboard = build_keyboard([
+    buttons = [
         [InlineKeyboardButton(text="📍 Локации и вылазки", callback_data="screen_locations")],
         [InlineKeyboardButton(text="🐱 Мои коты", callback_data="screen_companions")],
         [InlineKeyboardButton(text="🛒 Лавка NPC", callback_data="screen_shop")],
         [InlineKeyboardButton(text="👥 НПС-коты", callback_data="screen_npc")],
         [InlineKeyboardButton(text="🎒 Инвентарь", callback_data="screen_inventory")],
         [InlineKeyboardButton(text="⚙️ Профиль", callback_data="screen_profile")],
-    ], cols=2, show_nav=False)
+    ]
+    from bot.handlers.admin import is_admin
+    if is_admin(user_id):
+        buttons.append([InlineKeyboardButton(text="🛠 Админ-панель", callback_data="admin_panel")])
+    keyboard = build_keyboard(buttons, cols=2, show_nav=False)
     await send_screen(target, text, keyboard=keyboard)
 
 

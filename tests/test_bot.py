@@ -5,8 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-# Ensure BOT_TOKEN is set before importing bot.config
+# Ensure BOT_TOKEN and ADMIN_ID are set before importing bot.config
 os.environ.setdefault("BOT_TOKEN", "123456:TEST_TOKEN")
+os.environ["ADMIN_ID"] = "720293880"
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp_db.name.replace(chr(92), '/')}"
@@ -14,15 +15,16 @@ os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp_db.name.replace(chr(92)
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import InlineKeyboardButton
+from aiogram.types import InlineKeyboardButton, Message, CallbackQuery
 
 from bot.db.session import AsyncSessionLocal, init_db, engine
 from bot.engine.economy import buy_shop_item, heal_cat, hire_npc
+from bot.engine.nicknames import validate_nickname, is_nickname_taken
 from bot.engine.persistence import load_player_state, save_player_state
 from bot.engine.raid import run_raid
 from bot.engine.shop import buy_item
 from bot.engine.state import create_companion, create_initial_state, load_balance
-from bot.handlers import companions, inventory, locations, menu, npc, profile, raid, shop, shop_buy, start
+from bot.handlers import admin, companions, inventory, locations, menu, npc, profile, raid, shop, shop_buy, start
 from bot.keyboards import build_keyboard
 
 
@@ -34,7 +36,7 @@ def _make_fsm(storage: MemoryStorage, user_id: int = 1001) -> FSMContext:
 
 
 def _make_message(text: str, user_id: int = 1001):
-    msg = MagicMock()
+    msg = MagicMock(spec=Message)
     msg.text = text
     msg.from_user = SimpleNamespace(id=user_id, username="tester")
     msg.answer = AsyncMock()
@@ -43,7 +45,7 @@ def _make_message(text: str, user_id: int = 1001):
 
 
 def _make_callback(data: str, user_id: int = 1001):
-    cb = MagicMock()
+    cb = MagicMock(spec=CallbackQuery)
     cb.data = data
     cb.from_user = SimpleNamespace(id=user_id, username="tester")
     cb.message = _make_message("", user_id=user_id)
@@ -187,6 +189,63 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await inventory.cb_inventory(_make_callback("screen_inventory", uid), fresh_fsm, self.balance, session)
             await profile.cb_profile(_make_callback("screen_profile", uid), fresh_fsm, self.balance, session)
             await menu.cb_menu(_make_callback("menu", uid), fresh_fsm, self.balance, session)
+
+            # 8. Duplicate nickname rejection (case-insensitive) for a new user
+            uid2 = 515151
+            fsm2 = _make_fsm(MemoryStorage(), uid2)
+            taken_nick = sd_after["nickname"]
+            m_dup = _make_message(taken_nick.lower(), uid2)
+            await start.msg_nick(m_dup, fsm2, self.balance, session)
+            self.assertIn("уже занят", m_dup.answer.call_args[0][0])
+
+            # Valid unique manual registration
+            m_ok = _make_message("Котик_99", uid2)
+            await start.msg_nick(m_ok, fsm2, self.balance, session)
+            self.assertEqual(await fsm2.get_state(), start.OnboardingStates.CLUB.state)
+
+            # 9. Admin panel access: non-admin denied, admin (720293880) allowed
+            m_non_admin = _make_message("/admin", uid2)
+            await admin.cmd_admin(m_non_admin, fsm2, self.balance, session)
+            self.assertIn("Недостаточно прав", m_non_admin.answer.call_args[0][0])
+
+            admin_id = 720293880
+            fsm_adm = _make_fsm(MemoryStorage(), admin_id)
+            m_adm = _make_message("/admin", admin_id)
+            await admin.cmd_admin(m_adm, fsm_adm, self.balance, session)
+            self.assertIn("АДМИН-ПАНЕЛЬ", m_adm.answer.call_args[0][0])
+
+            # Admin privileges grant +1000 fish
+            await admin.cb_admin_grant(_make_callback("admin_give_fish", admin_id), fsm_adm, self.balance, session)
+            sd_adm = await load_player_state(session, admin_id, fsm_adm, self.balance)
+            self.assertEqual(sd_adm["fish"], 1200)
+
+            # Admin self-tests callback
+            mock_bot = MagicMock()
+            mock_bot.get_me = AsyncMock(return_value=SimpleNamespace(username="ULOV_SL_bot"))
+            cb_tests = _make_callback("admin_tests", admin_id)
+            await admin.cb_admin_tests(cb_tests, fsm_adm, self.balance, session, mock_bot)
+            self.assertIn("ДИАГНОСТИКА", cb_tests.message.edit_text.call_args[0][0])
+
+    def test_nickname_validation_and_security(self):
+        for valid in ("Барсик_77", "Cat-Pro", "Сабля", "Корабля", "Котик99"):
+            self.assertTrue(validate_nickname(valid).ok, f"Expected valid: {valid}")
+        for invalid in (
+            "<script>alert(1)</script>",
+            "' OR 1=1--",
+            "bad\u200bnick",
+            "/admin",
+            "@barsik",
+            "123456",
+            "_barsik",
+            "barsik--1",
+            "ab",
+            "admin",
+            "аdmin",
+            "КотоГрад_1",
+            "Support",
+            "4dm1n",
+        ):
+            self.assertFalse(validate_nickname(invalid).ok, f"Expected invalid: {invalid}")
 
 
 if __name__ == "__main__":
