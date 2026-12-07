@@ -36,6 +36,17 @@ def _intro_text() -> str:
     )
 
 
+def _city_brief_guide() -> str:
+    return (
+        "📖 <b>Что где в городе:</b>\n"
+        "• 📍 <b>Локации</b> — вылазки за 🐟 рыбой, 🧶 скрапом и лутом.\n"
+        "• 🐱 <b>Мои коты</b> — наём дубликатов (×N к силе), лечение и экипировка.\n"
+        "• 🛒 <b>Лавка NPC</b> — покупка ✂️ усов, ⚡ молока и 🗝 ключей.\n"
+        "• 👥 <b>НПС-коты</b> — работники с баффами за дневную зарплату.\n"
+        "• 🎒 <b>Инвентарь</b> — артефакты и находки. Пассивная 🐟 капает каждый час!"
+    )
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext, balance: dict, db_session):
     sd = await load_player_state(db_session, message.from_user.id, state, balance)
@@ -57,12 +68,25 @@ async def cmd_start(message: Message, state: FSMContext, balance: dict, db_sessi
 
 @router.message(Command("reset"))
 async def cmd_reset(message: Message, state: FSMContext, balance: dict, db_session):
-    sd = create_initial_state()
-    await save_player_state(db_session, message.from_user.id, state, sd)
-    await state.set_state(OnboardingStates.NICK)
     await send_screen(
         message,
-        "Прогресс сброшен.\n\n" + _intro_text(),
+        "⚠️ <b>Вы уверены, что хотите сбросить профиль?</b>\n"
+        "Все коты, НПС, ресурсы и инвентарь будут удалены без возможности восстановления.",
+        keyboard=build_keyboard([
+            [InlineKeyboardButton(text="✅ Да, сбросить всё", callback_data="reset_confirm")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="menu")],
+        ], cols=2, show_nav=False),
+    )
+
+
+@router.callback_query(F.data == "reset_confirm")
+async def cb_reset_confirm(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    sd = create_initial_state()
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await state.set_state(OnboardingStates.NICK)
+    await send_screen(
+        callback,
+        "🔄 Прогресс сброшен.\n\n" + _intro_text(),
         keyboard=build_keyboard([
             [InlineKeyboardButton(text="🎲 Случайный", callback_data="nick_random")],
         ], show_nav=False),
@@ -158,7 +182,8 @@ async def _show_starter(target, state: FSMContext, balance: dict):
         [InlineKeyboardButton(text=f"{c['image']} {c['name']}", callback_data=f"starter_{c['id']}")]
         for c in starters
     ]
-    buttons.append([InlineKeyboardButton(text="🔥 Я в ударе", callback_data="easter_btn")])
+    # Замаскированная пасхалка под кнопку «Назад»
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="easter_btn")])
     text = "Выберите стартового кота:\n\n" + "\n".join(
         f"{c['image']} <b>{esc(c['name'])}</b> — {esc(c['bonus'])}" for c in starters
     )
@@ -186,13 +211,13 @@ async def msg_easter_input(message: Message, state: FSMContext, balance: dict, d
             now_ms = int(time.time() * 1000)
             for idx, tpl in enumerate(balance["starter_cats"][1:]):
                 sd.setdefault("companions", []).append(
-                    create_companion(tpl, {"id": f"{tpl['id']}_{now_ms}_{idx}"})
+                    create_companion(tpl, {"id": f"{tpl['id']}_{now_ms}_{idx}", "count": 1})
                 )
             await _save_and_menu(message, state, balance, db_session, sd, "🔥 Прожарка! Все три стартовых кота получены!")
         else:
             await send_screen(message, "Пасхалка уже активирована.")
     else:
-        await send_screen(message, "Ничего не произошло.")
+        await send_screen(message, "Ничего не произошло. Выберите стартового кота кнопкой выше.")
 
 
 @router.callback_query(F.data.startswith("starter_"))
@@ -216,4 +241,5 @@ async def _save_and_menu(target, state: FSMContext, balance: dict, db_session, s
     await save_player_state(db_session, user_id, state, sd)
     await state.set_state(None)
     from bot.handlers.menu import show_main_menu
-    await show_main_menu(target, state, balance, db_session, extra_text=extra_text)
+    prefix = (extra_text + "\n\n" if extra_text else "") + _city_brief_guide()
+    await show_main_menu(target, state, balance, db_session, extra_text=prefix)

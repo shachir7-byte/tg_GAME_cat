@@ -35,6 +35,7 @@ def create_initial_state() -> Dict[str, Any]:
         "easter_used": False,
         "wipe_count": 0,
         "total_raids": 0,
+        "passive_fish_accrued": 0.0,
     }
 
 
@@ -46,6 +47,7 @@ def create_companion(template: dict, overrides: Optional[dict] = None) -> dict:
         "name": template["name"],
         "rarity": template["rarity"],
         "image": template["image"],
+        "count": int(overrides.get("count", 1)),
         "level": 1,
         "xp": 0,
         "hp": 100,

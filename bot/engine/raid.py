@@ -134,8 +134,8 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
     rain = state.get("global_event") and state.get("global_event", {}).get("id") == "rain_with_tails"
     fm = balance.get("global_event", {}).get("fish_multiplier", 1.0) if rain else 1.0
 
-    tl = sum(c.get("stats", {}).get("lck", 0) for c in team)
-    ti = sum(c.get("stats", {}).get("ins", 0) for c in team)
+    tl = sum(c.get("stats", {}).get("lck", 0) * max(1, int(c.get("count", 1))) for c in team)
+    ti = sum(c.get("stats", {}).get("ins", 0) * max(1, int(c.get("count", 1))) for c in team)
     fr = 0.0
     if _has_dorado(state, balance):
         fr = next(f for f in balance.get("foods", []) if f.get("id") == "dorado").get("wipe_reduce", 0)

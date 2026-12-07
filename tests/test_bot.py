@@ -24,7 +24,8 @@ from bot.engine.persistence import load_player_state, save_player_state
 from bot.engine.raid import run_raid
 from bot.engine.shop import buy_item
 from bot.engine.state import create_companion, create_initial_state, load_balance
-from bot.handlers import admin, companions, inventory, locations, menu, npc, profile, raid, shop, shop_buy, start
+from bot.engine.timers import sync_state, get_effective_stats
+from bot.handlers import admin, companions, fallback, inventory, locations, menu, npc, profile, raid, shop, shop_buy, start
 from bot.keyboards import build_keyboard
 
 
@@ -168,7 +169,16 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             # 7. Companions, Heal, Gear, Shop, NPC, Inventory, Profile, Menu
             await companions.cb_companions(_make_callback("screen_companions", uid), fresh_fsm, self.balance, session)
             await companions.cb_buy_companion(_make_callback("screen_buy_companion", uid), fresh_fsm, self.balance, session)
-            await companions.cb_buy_companion_apply(_make_callback("buy_companion_vasya_dvorovoy", uid), fresh_fsm, self.balance, session)
+            await companions.cb_buy_companion_pick(_make_callback("buy_companion_pick_vasya_dvorovoy", uid), fresh_fsm, self.balance, session)
+            # Give enough fish for x3 stack buy
+            sd_rich = await load_player_state(session, uid, fresh_fsm, self.balance)
+            sd_rich["fish"] = 2000
+            await save_player_state(session, uid, fresh_fsm, sd_rich)
+            await companions.cb_buy_companion_qty(_make_callback("buy_companion_qty_vasya_dvorovoy:3", uid), fresh_fsm, self.balance, session)
+            sd_stacked = await load_player_state(session, uid, fresh_fsm, self.balance)
+            vasya = next(c for c in sd_stacked["companions"] if c["template_id"] == "vasya_dvorovoy")
+            self.assertEqual(vasya["count"], 3)
+            self.assertEqual(get_effective_stats(vasya, self.balance)["str"], vasya["stats"]["str"] * 3)
             # Mark owner wounded and verify cb_heal doesn't crash on disabled=
             sd_after = await load_player_state(session, uid, fresh_fsm, self.balance)
             sd_after["owner_cat"]["hp"] = 40
@@ -180,7 +190,8 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await companions.cb_gear(_make_callback("screen_gear", uid), fresh_fsm, self.balance, session)
 
             await shop.cb_shop(_make_callback("screen_shop", uid), fresh_fsm, self.balance, session)
-            await shop_buy.cb_shop_buy(_make_callback("shop_buy_whiskers_pack", uid), fresh_fsm, self.balance, session)
+            await shop_buy.cb_shop_pick(_make_callback("shop_pick_whiskers_pack", uid), fresh_fsm, self.balance, session)
+            await shop_buy.cb_shop_buy_qty(_make_callback("shop_buy_qty_whiskers_pack:3", uid), fresh_fsm, self.balance, session)
 
             await npc.cb_npc(_make_callback("screen_npc", uid), fresh_fsm, self.balance, session)
             await npc.cb_hire_npc(_make_callback("screen_hire_npc", uid), fresh_fsm, self.balance, session)
@@ -189,6 +200,19 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await inventory.cb_inventory(_make_callback("screen_inventory", uid), fresh_fsm, self.balance, session)
             await profile.cb_profile(_make_callback("screen_profile", uid), fresh_fsm, self.balance, session)
             await menu.cb_menu(_make_callback("menu", uid), fresh_fsm, self.balance, session)
+            await menu.cb_help(_make_callback("screen_help", uid), fresh_fsm, self.balance, session)
+
+            # Fallback unknown message
+            m_unk = _make_message("неизвестный текст", uid)
+            await fallback.fallback_unknown_message(m_unk)
+            self.assertIn("Такой команды не существует", m_unk.answer.call_args[0][0])
+
+            # /reset asks confirmation and does not wipe immediately
+            m_reset = _make_message("/reset", uid)
+            await start.cmd_reset(m_reset, fresh_fsm, self.balance, session)
+            self.assertIn("уверены", m_reset.answer.call_args[0][0])
+            sd_still = await load_player_state(session, uid, fresh_fsm, self.balance)
+            self.assertTrue(sd_still["starter_picked"])
 
             # 8. Duplicate nickname rejection (case-insensitive) for a new user
             uid2 = 515151
@@ -246,6 +270,14 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             "4dm1n",
         ):
             self.assertFalse(validate_nickname(invalid).ok, f"Expected invalid: {invalid}")
+
+    def test_passive_income_sync(self):
+        sd = create_initial_state()
+        sd["starter_picked"] = True
+        sd["fish"] = 100
+        sd["last_updated"] = 1_000_000
+        sync_state(sd, 1_000_000 + 2 * 3600 * 1000, self.balance)
+        self.assertEqual(sd["fish"], 148)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@
       "slots_per_2_levels": 1
     },
     "daily_income_range": [520, 600],
+    "passive_income_per_hour": 24,
     "wipe_compensation_percent": 20
   },
   "clubs": [
@@ -41,26 +42,26 @@
     { "id": "professor_lapkin", "name": "Профессор Лапкин", "rarity": "редкий", "desc": "Умный кот. -10% удачи в Помойке и на Свалке.", "bonus": "+3% к статам отряда", "stats": { "str": 4, "agi": 5, "end": 6, "lck": 6, "ins": 9 }, "quirk": "luck_minus_10_dump_scrapyard", "image": "🎓" }
   ],
   "companions": [
-    { "id": "vasya_dvorovoy", "name": "Васька-Дворовый", "rarity": "обычный", "cost_fish": 150, "stats": { "str": 6, "agi": 6, "end": 6, "lck": 5, "ins": 5 }, "image": "🐈" },
-    { "id": "musya_khvostusya", "name": "Муся-Хвостуся", "rarity": "обычный", "cost_fish": 160, "stats": { "str": 5, "agi": 7, "end": 5, "lck": 6, "ins": 6 }, "image": "🐱" },
-    { "id": "ryzhik_plut", "name": "Рыжик-Плут", "rarity": "обычный", "cost_fish": 170, "stats": { "str": 5, "agi": 6, "end": 6, "lck": 8, "ins": 4 }, "image": "🦊" },
-    { "id": "belyash", "name": "Беляш", "rarity": "редкий", "cost_fish": 350, "stats": { "str": 8, "agi": 7, "end": 7, "lck": 7, "ins": 6 }, "image": "🥟" },
-    { "id": "sonya_nochnitsa", "name": "Соня-Ночница", "rarity": "редкий", "cost_fish": 380, "stats": { "str": 6, "agi": 8, "end": 6, "lck": 8, "ins": 7 }, "image": "🌙" },
-    { "id": "felix_lovkach", "name": "Феликс-Ловкач", "rarity": "редкий", "cost_fish": 400, "stats": { "str": 6, "agi": 9, "end": 5, "lck": 9, "ins": 5 }, "image": "🎯" },
-    { "id": "matilda", "name": "Матильда", "rarity": "эпический", "cost_fish": 750, "stats": { "str": 10, "agi": 8, "end": 9, "lck": 7, "ins": 8 }, "image": "👸" },
-    { "id": "grom_klyk", "name": "Гром-Клык", "rarity": "эпический", "cost_fish": 800, "stats": { "str": 12, "agi": 6, "end": 10, "lck": 6, "ins": 7 }, "image": "🐯" },
-    { "id": "luna_vedma", "name": "Луна-Ведьма", "rarity": "эпический", "cost_fish": 820, "stats": { "str": 7, "agi": 8, "end": 7, "lck": 10, "ins": 11 }, "image": "🔮" },
-    { "id": "archibald_iii", "name": "Арчибальд III", "rarity": "легендарный", "cost_fish": 2000, "salary_per_day": 20, "desc": "Без снаряжения -30% к бонусам.", "stats": { "str": 15, "agi": 10, "end": 15, "lck": 15, "ins": 15 }, "image": "👑", "premium": false },
-    { "id": "star_cat", "name": "Звёздный Кот", "rarity": "легендарный", "cost_fish": 5000, "salary_per_day": 0, "desc": "Мистический питомец.", "stats": { "str": 20, "agi": 20, "end": 20, "lck": 20, "ins": 20 }, "image": "✨" },
-    { "id": "sphinx_oracle", "name": "Сфинкс-Оракул", "rarity": "премиум", "cost_catnip": 500, "desc": "Щит от вайпа, без капризов.", "stats": { "str": 10, "agi": 10, "end": 10, "lck": 10, "ins": 10 }, "image": "🐾", "premium": true }
+    { "id": "vasya_dvorovoy", "name": "Васька-Дворовый", "rarity": "обычный", "cost_fish": 150, "desc": "Сбалансированный уличный боец для старта.", "stats": { "str": 6, "agi": 6, "end": 6, "lck": 5, "ins": 5 }, "image": "🐈" },
+    { "id": "musya_khvostusya", "name": "Муся-Хвостуся", "rarity": "обычный", "cost_fish": 160, "desc": "Ловкая кошка с хорошей интуицией.", "stats": { "str": 5, "agi": 7, "end": 5, "lck": 6, "ins": 6 }, "image": "🐱" },
+    { "id": "ryzhik_plut", "name": "Рыжик-Плут", "rarity": "обычный", "cost_fish": 170, "desc": "Повышает общую удачу отряда в вылазках.", "stats": { "str": 5, "agi": 6, "end": 6, "lck": 8, "ins": 4 }, "image": "🦊" },
+    { "id": "belyash", "name": "Беляш", "rarity": "редкий", "cost_fish": 350, "desc": "Крепкий кот-середнячок с ровными статами.", "stats": { "str": 8, "agi": 7, "end": 7, "lck": 7, "ins": 6 }, "image": "🥟" },
+    { "id": "sonya_nochnitsa", "name": "Соня-Ночница", "rarity": "редкий", "cost_fish": 380, "desc": "Ночная охотница: ловкость и чутьё.", "stats": { "str": 6, "agi": 8, "end": 6, "lck": 8, "ins": 7 }, "image": "🌙" },
+    { "id": "felix_lovkach", "name": "Феликс-Ловкач", "rarity": "редкий", "cost_fish": 400, "desc": "Мастер уклонения и поиска тайников.", "stats": { "str": 6, "agi": 9, "end": 5, "lck": 9, "ins": 5 }, "image": "🎯" },
+    { "id": "matilda", "name": "Матильда", "rarity": "эпический", "cost_fish": 750, "desc": "Сильная и выносливая предводительница.", "stats": { "str": 10, "agi": 8, "end": 9, "lck": 7, "ins": 8 }, "image": "👸" },
+    { "id": "grom_klyk", "name": "Гром-Клык", "rarity": "эпический", "cost_fish": 800, "desc": "Тяжёлый штурмовик с высокой силой.", "stats": { "str": 12, "agi": 6, "end": 10, "lck": 6, "ins": 7 }, "image": "🐯" },
+    { "id": "luna_vedma", "name": "Луна-Ведьма", "rarity": "эпический", "cost_fish": 820, "desc": "Максимум удачи и интуиции от вайпа.", "stats": { "str": 7, "agi": 8, "end": 7, "lck": 10, "ins": 11 }, "image": "🔮" },
+    { "id": "archibald_iii", "name": "Арчибальд III", "rarity": "легендарный", "cost_fish": 2000, "salary_per_day": 20, "desc": "Мощный аристократ (без экипировки -30% к бонусам).", "stats": { "str": 15, "agi": 10, "end": 15, "lck": 15, "ins": 15 }, "image": "👑", "premium": false },
+    { "id": "star_cat", "name": "Звёздный Кот", "rarity": "легендарный", "cost_fish": 5000, "salary_per_day": 0, "desc": "Мистический питомец со статами по 20.", "stats": { "str": 20, "agi": 20, "end": 20, "lck": 20, "ins": 20 }, "image": "✨" },
+    { "id": "sphinx_oracle", "name": "Сфинкс-Оракул", "rarity": "премиум", "cost_catnip": 500, "desc": "Переживает вайп (не сгорает, получает дебафф на 24ч).", "stats": { "str": 10, "agi": 10, "end": 10, "lck": 10, "ins": 10 }, "image": "🐾", "premium": true }
   ],
   "npc_types": [
-    { "id": "brute", "name": "Громила", "hire_cost": 150, "salary_per_day": 35, "bonus_str": 15, "image": "💪" },
-    { "id": "hunter", "name": "Ловчий", "hire_cost": 180, "salary_per_day": 40, "bonus_loot_pct": 12, "image": "🏹" },
-    { "id": "engineer", "name": "Инженер", "hire_cost": 200, "salary_per_day": 45, "bonus_energy_cap": 15, "image": "🔧" },
-    { "id": "trader", "name": "Барыга", "hire_cost": 220, "salary_per_day": 50, "bonus_sell_pct": 15, "image": "💰" },
-    { "id": "scout", "name": "Разведчик", "hire_cost": 160, "salary_per_day": 40, "secret_room_chance": 0.25, "image": "🔍" },
-    { "id": "wanderer", "name": "Шатун", "hire_cost": 250, "salary_per_day": 55, "temp_npc_chance": 0.25, "temp_npc_interval_hours": 24, "image": "🧳" }
+    { "id": "brute", "name": "Громила", "hire_cost": 150, "salary_per_day": 35, "bonus_str": 15, "desc": "+15 к силе отряда в вылазках", "image": "💪" },
+    { "id": "hunter", "name": "Ловчий", "hire_cost": 180, "salary_per_day": 40, "bonus_loot_pct": 12, "desc": "+12% к шансу добычи и лута", "image": "🏹" },
+    { "id": "engineer", "name": "Инженер", "hire_cost": 200, "salary_per_day": 45, "bonus_energy_cap": 15, "desc": "+15 к максимальной энергии ⚡", "image": "🔧" },
+    { "id": "trader", "name": "Барыга", "hire_cost": 220, "salary_per_day": 50, "bonus_sell_pct": 15, "desc": "+15% к цене продажи лута", "image": "💰" },
+    { "id": "scout", "name": "Разведчик", "hire_cost": 160, "salary_per_day": 40, "secret_room_chance": 0.25, "desc": "25% шанс найти тайную комнату", "image": "🔍" },
+    { "id": "wanderer", "name": "Шатун", "hire_cost": 250, "salary_per_day": 55, "temp_npc_chance": 0.25, "temp_npc_interval_hours": 24, "desc": "25% шанс привести временного НПС (раз в 24ч)", "image": "🧳" }
   ],
   "foods": [
     { "id": "dead_fish", "name": "Дохлая рыбка", "cost_fish": 20, "cost_scrap": 2, "mult": 0.5, "desc": "Дешёвый корм, слабо лечит." },

@@ -20,11 +20,27 @@ def sync_state(state: dict, now: int = None, balance: dict = None) -> dict:
 
     eng_cfg = balance.get("energy", {})
     regen = eng_cfg.get("regen_per_min", 1)
+    club = state.get("club")
+    if club and club.get("bonus_type") == "energy_regen":
+        regen += club.get("bonus_value", 0)
     energy = state.get("energy", 100) + dm * regen
     cap = state.get("energy_cap") or eng_cfg.get("cap", 100)
     if energy > cap:
         energy = cap
     state["energy"] = round(energy * 100) / 100
+
+    # Пассивный доход города в 🐟 (ограничен 24 ч накопления офлайн)
+    if state.get("starter_picked"):
+        per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
+        if club and club.get("bonus_type") == "resources":
+            per_hour *= 1 + club.get("bonus_value", 0) / 100
+        dh_capped = min(24.0, dh)
+        acc = state.get("passive_fish_accrued", 0.0) + dh_capped * per_hour
+        whole = int(acc)
+        if whole > 0:
+            state["fish"] = state.get("fish", 0) + whole
+            acc -= whole
+        state["passive_fish_accrued"] = round(acc, 4)
 
     fatigue_cfg = balance.get("fatigue", {})
     decline = fatigue_cfg.get("decline_per_hour_percent", 10)
@@ -71,11 +87,12 @@ def sync_state(state: dict, now: int = None, balance: dict = None) -> dict:
 
 
 def get_effective_stats(cat: dict, balance: dict) -> dict:
-    str_v = cat["stats"]["str"]
-    agi = cat["stats"]["agi"]
-    end = cat["stats"]["end"]
-    lck = cat["stats"]["lck"]
-    ins = cat["stats"]["ins"]
+    count = max(1, int(cat.get("count", 1)))
+    str_v = cat["stats"]["str"] * count
+    agi = cat["stats"]["agi"] * count
+    end = cat["stats"]["end"] * count
+    lck = cat["stats"]["lck"] * count
+    ins = cat["stats"]["ins"] * count
 
     fc = balance.get("fatigue", {})
     if cat.get("fatigue", 0) >= fc.get("stats_penalty_threshold", 80):

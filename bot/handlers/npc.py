@@ -11,21 +11,51 @@ from bot.engine.persistence import load_player_state, save_player_state
 router = Router()
 
 
+def _npc_effect_text(npc: dict) -> str:
+    if npc.get("desc"):
+        return npc["desc"]
+    parts = []
+    if npc.get("bonus_str"):
+        parts.append(f"+{npc['bonus_str']} к силе отряда")
+    if npc.get("bonus_loot_pct"):
+        parts.append(f"+{npc['bonus_loot_pct']}% к луту")
+    if npc.get("bonus_energy_cap"):
+        parts.append(f"+{npc['bonus_energy_cap']} макс. ⚡")
+    if npc.get("bonus_sell_pct"):
+        parts.append(f"+{npc['bonus_sell_pct']}% к продаже лута")
+    if npc.get("secret_room_chance"):
+        parts.append(f"{int(npc['secret_room_chance'] * 100)}% шанс тайной комнаты")
+    if npc.get("temp_npc_chance"):
+        parts.append(f"{int(npc['temp_npc_chance'] * 100)}% шанс временного НПС")
+    return ", ".join(parts) or "Помощник города"
+
+
 @router.callback_query(F.data == "screen_npc")
 async def cb_npc(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
-    text = "Нанятые НПС:\n\n"
+    total_salary = sum(n.get("salary_per_day", 0) for n in sd.get("npc_hired", []) if not n.get("on_leave"))
+    per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
+    lines = [
+        "👥 <b>НПС-КОТЫ ГОРОДА</b>",
+        f"💰 <b>Баланс:</b> 🐟 {sd.get('fish', 0)} | 📈 Пассив города: +{per_hour * 24} 🐟/день",
+        "",
+    ]
     if sd.get("npc_hired"):
+        lines.append("<b>Нанятые работники:</b>")
         for n in sd["npc_hired"]:
-            st = f" (отгул, долг {n.get('debt', 0)} 🐟)" if n.get("on_leave") else ""
-            text += f"{n.get('image', '🐱')} <b>{esc(n.get('name', ''))}</b> — зарплата {n.get('salary_per_day', 0)} 🐟/день{st}\n"
+            st = f" (😴 отгул, долг {n.get('debt', 0)} 🐟)" if n.get("on_leave") else ""
+            lines.append(
+                f"{n.get('image', '🐱')} <b>{esc(n.get('name', ''))}</b> — зарплата {n.get('salary_per_day', 0)} 🐟/день{st}\n"
+                f"   <i>({esc(_npc_effect_text(n))})</i>"
+            )
     else:
-        text += "Никто не нанят.\n"
+        lines.append("Никто не нанят.")
     cap = calc_npc_capacity(sd, balance)
     cur = len([n for n in sd.get("npc_hired", []) if not n.get("on_leave")])
-    text += f"\nСлоты: {cur}/{cap}"
+    lines.append(f"\n📌 Слоты: {cur}/{cap} | Суммарная зарплата: {total_salary} 🐟/день")
+    lines.append("<i>💡 Зарплата списывается раз в 24 ч из пассивного дохода города; если 🐟 не хватает — НПС уходит в отгул.</i>")
     await save_player_state(db_session, callback.from_user.id, state, sd)
-    await send_screen(callback, text, keyboard=build_keyboard([
+    await send_screen(callback, "\n".join(lines), keyboard=build_keyboard([
         [InlineKeyboardButton(text="👷 Нанять НПС", callback_data="screen_hire_npc")],
         [InlineKeyboardButton(text="◀️ Назад", callback_data="menu")],
     ]))
@@ -41,15 +71,25 @@ async def cb_hire_npc(callback: CallbackQuery, state: FSMContext, balance: dict,
             [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_npc")]
         ]))
         return
-    text = "Нанять НПС:\n\n" + "\n".join(
-        f"{n.get('image', '🐱')} <b>{esc(n.get('name', ''))}</b> — найм {n.get('hire_cost', 0)} 🐟, зарплата {n.get('salary_per_day', 0)} 🐟/день"
-        for n in balance.get("npc_types", [])
-    )
+    lines = [
+        "👷 <b>НАЙМ НПС</b>",
+        f"💰 <b>Баланс:</b> 🐟 {sd.get('fish', 0)} | Слоты: {cur}/{cap}",
+        "",
+    ]
+    buttons = []
+    for n in balance.get("npc_types", []):
+        mark = "✅" if sd.get("fish", 0) >= n.get("hire_cost", 0) else "❌"
+        lines.append(
+            f"{n.get('image', '🐱')} <b>{esc(n.get('name', ''))}</b> — найм {n.get('hire_cost', 0)} 🐟, з/п {n.get('salary_per_day', 0)} 🐟/день\n"
+            f"   <i>({esc(_npc_effect_text(n))})</i>"
+        )
+        buttons.append([InlineKeyboardButton(
+            text=f"{mark} {n.get('image', '🐱')} {n.get('name', '')} ({n.get('hire_cost', 0)} 🐟)",
+            callback_data=f"hire_npc_{n.get('id')}",
+        )])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="screen_npc")])
     await save_player_state(db_session, callback.from_user.id, state, sd)
-    await send_screen(callback, text, keyboard=build_keyboard([
-        [InlineKeyboardButton(text=f"{n.get('image', '🐱')} {n.get('name', '')} ({n.get('hire_cost', 0)} 🐟)", callback_data=f"hire_npc_{n.get('id')}")]
-        for n in balance.get("npc_types", [])
-    ] + [[InlineKeyboardButton(text="◀️ Назад", callback_data="screen_npc")]]))
+    await send_screen(callback, "\n".join(lines), keyboard=build_keyboard(buttons))
 
 
 @router.callback_query(F.data.startswith("hire_npc_"))
@@ -62,12 +102,16 @@ async def cb_hire_npc_apply(callback: CallbackQuery, state: FSMContext, balance:
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
     res = hire_npc(sd, npc_id, tpl, balance)
     if not res.get("ok"):
-        await send_screen(callback, res.get("error", "Ошибка"), keyboard=build_keyboard([
+        await send_screen(callback, f"❌ {esc(res.get('error', 'Ошибка'))}\n\n💰 Баланс: 🐟 {sd.get('fish', 0)}", keyboard=build_keyboard([
             [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_hire_npc")]
         ]))
         return
     sd["energy_cap"] = calc_energy_cap(sd, balance)
     await save_player_state(db_session, callback.from_user.id, state, sd)
-    await send_screen(callback, f"Нанят {esc(tpl.get('name', ''))}!", keyboard=build_keyboard([
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_npc")]
-    ]))
+    await send_screen(
+        callback,
+        f"✅ Нанят {tpl.get('image', '🐱')} <b>{esc(tpl.get('name', ''))}</b>!\n<i>({esc(_npc_effect_text(tpl))})</i>\n\n💰 Баланс: 🐟 {sd.get('fish', 0)}",
+        keyboard=build_keyboard([
+            [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_npc")]
+        ]),
+    )

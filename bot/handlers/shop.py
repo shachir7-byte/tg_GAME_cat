@@ -14,12 +14,16 @@ router = Router()
 async def cb_shop(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
     inv = get_shop_inventory(sd, balance, balance.get("shop_items", []))
-    text = f"Лавка NPC (🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)}):\n\n"
+    wallet = (
+        f"💰 <b>Баланс:</b> 🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | "
+        f"✂️ {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | ⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}"
+    )
+    text = f"🛒 <b>ЛАВКА NPC</b> (обновление раз в 24ч)\n{wallet}\n\n"
     for it in inv:
         price = f"{it.get('cost_fish', 0)} 🐟" if it.get("cost_fish") is not None else f"{it.get('cost_catnip', 0)} 🌿"
-        text += f"<b>{esc(it.get('name', ''))}</b> — {price}\n{esc(it.get('desc', ''))}\n"
+        text += f"• <b>{esc(it.get('name', ''))}</b> — {price}\n  <i>({esc(it.get('desc', ''))})</i>\n"
     await save_player_state(db_session, callback.from_user.id, state, sd)
     await send_screen(callback, text, keyboard=build_keyboard([
-        [InlineKeyboardButton(text=f"Купить {it.get('name', '')}", callback_data=f"shop_buy_{it.get('id')}")]
+        [InlineKeyboardButton(text=f"🛍 {it.get('name', '')}", callback_data=f"shop_pick_{it.get('id')}")]
         for it in inv
     ] + [[InlineKeyboardButton(text="◀️ Назад", callback_data="menu")]]))

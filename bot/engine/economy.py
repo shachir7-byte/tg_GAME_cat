@@ -62,6 +62,7 @@ def hire_npc(state: dict, npc_id: str, npc_template: dict, balance: dict) -> dic
         "on_leave": False,
         "leave_ends_at": None,
         "debt": 0,
+        "desc": npc_template.get("desc", ""),
     }
     state.setdefault("npc_hired", []).append(npc)
     return {"ok": True, "npc": npc}
@@ -75,18 +76,21 @@ def fire_npc(state: dict, npc_id: str) -> dict:
     return {"ok": False, "error": "НПС не найден"}
 
 
-def buy_shop_item(state: dict, item: dict, balance: dict) -> dict:
-    if item.get("cost_fish") is not None and state.get("fish", 0) < item["cost_fish"]:
-        return {"ok": False, "error": "Недостаточно 🐟"}
-    if item.get("cost_catnip") is not None and state.get("catnip", 0) < item["cost_catnip"]:
-        return {"ok": False, "error": "Недостаточно 🌿"}
-    if item.get("cost_fish") is not None:
-        state["fish"] -= item["cost_fish"]
-    if item.get("cost_catnip") is not None:
-        state["catnip"] -= item["cost_catnip"]
+def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
+    qty = max(1, int(qty))
+    cost_fish = (item.get("cost_fish") or 0) * qty if item.get("cost_fish") is not None else None
+    cost_catnip = (item.get("cost_catnip") or 0) * qty if item.get("cost_catnip") is not None else None
+    if cost_fish is not None and state.get("fish", 0) < cost_fish:
+        return {"ok": False, "error": f"Недостаточно 🐟 (нужно {cost_fish}, есть {state.get('fish', 0)})"}
+    if cost_catnip is not None and state.get("catnip", 0) < cost_catnip:
+        return {"ok": False, "error": f"Недостаточно 🌿 (нужно {cost_catnip}, есть {state.get('catnip', 0)})"}
+    if cost_fish is not None:
+        state["fish"] -= cost_fish
+    if cost_catnip is not None:
+        state["catnip"] -= cost_catnip
 
     item_id = item.get("id")
-    amount = item.get("amount", 1)
+    amount = item.get("amount", 1) * qty
     if item_id == "whiskers_pack":
         state["whiskers"] = state.get("whiskers", 0) + amount
     elif item_id == "energy_milk":
@@ -101,7 +105,7 @@ def buy_shop_item(state: dict, item: dict, balance: dict) -> dict:
                 "type": item.get("type", "consumable"),
                 "amount": 1,
             })
-    return {"ok": True}
+    return {"ok": True, "qty": qty, "amount": amount}
 
 
 def heal_cat(state: dict, cat: dict, food: dict, whiskers_spent: int) -> dict:

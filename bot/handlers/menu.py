@@ -4,9 +4,30 @@ from aiogram.fsm.context import FSMContext
 
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.engine.persistence import load_player_state, save_player_state
+from bot.engine.timers import get_effective_stats
 from bot.handlers.base import send_screen, esc
 
 router = Router()
+
+
+def _squad_power(sd: dict, balance: dict) -> int:
+    team = []
+    if sd.get("owner_cat"):
+        team.append(sd["owner_cat"])
+    for c in sd.get("companions", []):
+        if c.get("alive"):
+            team.append(c)
+    p = 0.0
+    for c in team:
+        st = get_effective_stats(c, balance)
+        p += st["str"] + st["agi"] + st["end"] + st["lck"] + st["ins"]
+    club = sd.get("club")
+    if club and club.get("bonus_type") == "str":
+        p *= 1 + club.get("bonus_value", 0) / 100
+    for n in sd.get("npc_hired", []):
+        if not n.get("on_leave"):
+            p += n.get("bonus_str", 0)
+    return int(p)
 
 
 async def show_main_menu(target, state: FSMContext, balance: dict, db_session, text: str = None, extra_text: str = ""):
@@ -16,26 +37,32 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
         await save_player_state(db_session, user_id, state, sd)
 
     o = sd.get("owner_cat")
+    squad_p = _squad_power(sd, balance) if o else 0
     o_line = (
-        f"{o.get('image', '🐱')} <b>{esc(o.get('name', ''))}</b> (Lvl {o.get('level', 1)}) HP {int(o.get('hp', 0))}/{o.get('max_hp', 0)}"
+        f"{o.get('image', '🐱')} <b>{esc(o.get('name', ''))}</b> • ❤️ {int(o.get('hp', 0))}/{o.get('max_hp', 0)} | 💪 Сила отряда: {squad_p}"
         if o
         else "Хозяин не выбран"
     )
+    per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
+    club = sd.get("club") or {}
+    if club.get("bonus_type") == "resources":
+        per_hour = round(per_hour * (1 + club.get("bonus_value", 0) / 100), 1)
+
     if not text:
         nick = esc(sd.get("nickname") or "Игрок")
-        lvl = sd.get("player_level", 1)
-        club = (sd.get("club") or {}).get("name", "—")
-        header = f"👤 <b>{nick}</b> (Ур. {lvl}) | {esc(club)}\n{o_line}"
+        club_name = club.get("name", "—")
+        header = f"👤 <b>{nick}</b> | {esc(club_name)}\n{o_line}"
         resources = (
             f"🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | "
             f"✂️ {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | "
-            f"⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}"
+            f"⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}\n"
+            f"📈 Пассив города: +{per_hour} 🐟/ч"
         )
         parts = [p for p in [extra_text, header, resources] if p]
         text = "\n\n".join(parts)
         ge = sd.get("global_event")
         if ge:
-            text += f"\n\n🐾 {esc(balance.get('global_event', {}).get('name', ''))} активен"
+            text += f"\n\n🐾 {esc(balance.get('global_event', {}).get('name', ''))} активен (×2 🐟)"
 
     buttons = [
         [InlineKeyboardButton(text="📍 Локации и вылазки", callback_data="screen_locations")],
@@ -44,6 +71,7 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
         [InlineKeyboardButton(text="👥 НПС-коты", callback_data="screen_npc")],
         [InlineKeyboardButton(text="🎒 Инвентарь", callback_data="screen_inventory")],
         [InlineKeyboardButton(text="⚙️ Профиль", callback_data="screen_profile")],
+        [InlineKeyboardButton(text="❓ О городе", callback_data="screen_help")],
     ]
     from bot.handlers.admin import is_admin
     if is_admin(user_id):
@@ -55,3 +83,20 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
 @router.callback_query(F.data == "menu")
 async def cb_menu(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     await show_main_menu(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data == "screen_help")
+async def cb_help(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
+    text = (
+        "📖 <b>СПРАВКА ПО КОТОГРАДУ</b>\n\n"
+        "• 📍 <b>Локации и вылазки</b> — отправляйте отряд за 🐟 рыбой, 🧶 скрапом и артефактами. Опасные локации дают больше, но есть риск вайпа.\n"
+        "• 🐱 <b>Мои коты</b> — найм копий котов (×N умножает их статы без уровней!), лечение ✂️ усами и экипировка.\n"
+        "• 🛒 <b>Лавка NPC</b> — покупка ✂️ усов, ⚡ энерго-молока и 🗝 ключей кейсов партиями (×1/×3/×5/×10).\n"
+        "• 👥 <b>НПС-коты</b> — работники с пассивными бонусами; их зарплата списывается раз в 24ч.\n"
+        "• 🎒 <b>Инвентарь</b> — артефакты и находки из вылазок.\n"
+        f"• 📈 <b>Экономика:</b> город приносит +{per_hour} 🐟/ч пассивно (до 24ч офлайн). Энергия ⚡ восстанавливается сама каждую минуту."
+    )
+    await send_screen(callback, text, keyboard=build_keyboard([
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="menu")]
+    ], show_nav=False))
