@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -18,14 +17,14 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import InlineKeyboardButton, Message, CallbackQuery
 
 from bot.db.session import AsyncSessionLocal, init_db, engine
-from bot.engine.economy import buy_shop_item, heal_cat, hire_npc
-from bot.engine.nicknames import validate_nickname, is_nickname_taken
+from bot.engine.economy import buy_shop_item, heal_cat, hire_npc, fire_npc
+from bot.engine.nicknames import validate_nickname
 from bot.engine.persistence import load_player_state, save_player_state
-from bot.engine.raid import run_raid
+from bot.engine.raid import run_raid, _handle_wipe
 from bot.engine.shop import buy_item
 from bot.engine.state import create_companion, create_initial_state, load_balance
 from bot.engine.timers import sync_state, get_effective_stats
-from bot.handlers import admin, companions, fallback, inventory, locations, menu, npc, profile, raid, shop, shop_buy, start
+from bot.handlers import admin, companions, fallback, inventory, locations, menu, npc, profile, promo, raid, shop, shop_buy, start
 from bot.keyboards import build_keyboard
 
 
@@ -88,13 +87,13 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         dp = main_mod.build_dispatcher(self.balance)
         self.assertIsNotNone(dp)
 
-    def test_shop_buy_and_heal_and_raid(self):
+    def test_shop_buy_and_heal_and_raid_and_wipe_protection(self):
         sd = create_initial_state()
         sd["owner_cat"] = create_companion(self.balance["starter_cats"][0], {"is_owner": True, "id": "owner_1"})
         whiskers_item = next(i for i in self.balance["shop_items"] if i["id"] == "whiskers_pack")
-        res = buy_item(sd, whiskers_item, self.balance)
+        res = buy_item(sd, whiskers_item, self.balance, qty=2)
         self.assertTrue(res["ok"])
-        self.assertEqual(sd["whiskers"], 55)
+        self.assertEqual(sd["whiskers"], 60)
 
         sd["energy"] = 20
         milk_item = next(i for i in self.balance["shop_items"] if i["id"] == "energy_milk")
@@ -103,11 +102,12 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res2["ok"])
         self.assertEqual(sd["energy"], 70)
 
-        sd["owner_cat"]["hp"] = 50
+        sd["owner_cat"]["hp"] = 30
         sd["owner_cat"]["wounded"] = True
-        food = self.balance["foods"][0]
-        healed = heal_cat(sd, sd["owner_cat"], food, 5)
-        self.assertGreater(healed["hpRestored"], 0)
+        heal_tier = self.balance["foods"][1]  # medium_heal: 3 whiskers -> +70 HP
+        healed = heal_cat(sd, sd["owner_cat"], heal_tier)
+        self.assertEqual(healed["hpRestored"], 70)
+        self.assertEqual(sd["owner_cat"]["hp"], 100)
         self.assertFalse(sd["owner_cat"]["wounded"])
 
         loc = self.balance["locations"][0]  # yard, safe
@@ -115,6 +115,19 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(raid_res["ok"])
         self.assertFalse(raid_res["wiped"])
         self.assertEqual(sd["total_raids"], 1)
+
+        # Expensive (>= 1000 fish) and cheap companions on wipe
+        cheap = create_companion(self.balance["companions"][0], {"id": "cheap_1"})
+        rich = create_companion(
+            next(c for c in self.balance["companions"] if c["id"] == "archibald_iii"),
+            {"id": "rich_1"},
+        )
+        sd["companions"] = [cheap, rich]
+        lost = _handle_wipe(sd, [sd["owner_cat"], cheap, rich], 100, self.balance, False)
+        self.assertEqual([c["id"] for c in lost], ["cheap_1"])
+        self.assertEqual(len(sd["companions"]), 1)
+        self.assertEqual(sd["companions"][0]["hp"], 0)
+        self.assertTrue(sd["companions"][0]["wounded"])
 
     async def test_full_handler_flow_and_persistence(self):
         storage = MemoryStorage()
@@ -133,10 +146,13 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await start.cb_nick_random(cb_nick, fsm, self.balance, session)
             self.assertEqual(await fsm.get_state(), start.OnboardingStates.CLUB.state)
 
-            # 3. Pick club -> starter selection
+            # 3. Pick club -> starter selection (button masked as Back)
             cb_club = _make_callback("club_bandits", uid)
             await start.cb_club(cb_club, fsm, self.balance, session)
             self.assertEqual(await fsm.get_state(), start.OnboardingStates.STARTER.state)
+            starter_kb = cb_club.message.edit_text.call_args[1]["reply_markup"]
+            self.assertEqual(starter_kb.inline_keyboard[-1][0].text, "◀️ Назад")
+            self.assertEqual(starter_kb.inline_keyboard[-1][0].callback_data, "easter_btn")
 
             # 4. Pick starter -> main menu + state persisted!
             cb_starter = _make_callback("starter_baron_murzzi", uid)
@@ -157,20 +173,19 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             sent_text = m_start2.answer.call_args[0][0]
             self.assertIn("Барон Мурзи", sent_text)
 
-            # 6. Locations -> confirm -> raid -> menu
+            # 6. Locations -> confirm -> burn all energy -> menu
             await locations.cb_locations(_make_callback("screen_locations", uid), fresh_fsm, self.balance, session)
             await raid.cb_raid_confirm_loc(_make_callback("raid_confirm_yard", uid), fresh_fsm, self.balance, session)
-            cb_go = _make_callback("raid_start_yard", uid)
-            await raid.cb_raid_start(cb_go, fresh_fsm, self.balance, session)
+            cb_burn = _make_callback("raid_burn_all_yard", uid)
+            await raid.cb_raid_burn_all(cb_burn, fresh_fsm, self.balance, session)
+            self.assertIn("Осталось энергии", cb_burn.message.edit_text.call_args[0][0])
             sd_after = await load_player_state(session, uid, fresh_fsm, self.balance)
-            self.assertEqual(sd_after["total_raids"], 1)
-            self.assertIsNotNone(sd_after["owner_cat"])
+            self.assertEqual(sd_after["total_raids"], 5)
 
-            # 7. Companions, Heal, Gear, Shop, NPC, Inventory, Profile, Menu
+            # 7. Squad stacking, Heal All, Gear, Shop, Вожаки, Inventory, Profile, Help
             await companions.cb_companions(_make_callback("screen_companions", uid), fresh_fsm, self.balance, session)
             await companions.cb_buy_companion(_make_callback("screen_buy_companion", uid), fresh_fsm, self.balance, session)
             await companions.cb_buy_companion_pick(_make_callback("buy_companion_pick_vasya_dvorovoy", uid), fresh_fsm, self.balance, session)
-            # Give enough fish for x3 stack buy
             sd_rich = await load_player_state(session, uid, fresh_fsm, self.balance)
             sd_rich["fish"] = 2000
             await save_player_state(session, uid, fresh_fsm, sd_rich)
@@ -179,23 +194,26 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             vasya = next(c for c in sd_stacked["companions"] if c["template_id"] == "vasya_dvorovoy")
             self.assertEqual(vasya["count"], 3)
             self.assertEqual(get_effective_stats(vasya, self.balance)["str"], vasya["stats"]["str"] * 3)
-            # Mark owner wounded and verify cb_heal doesn't crash on disabled=
-            sd_after = await load_player_state(session, uid, fresh_fsm, self.balance)
-            sd_after["owner_cat"]["hp"] = 40
-            sd_after["owner_cat"]["wounded"] = True
-            await save_player_state(session, uid, fresh_fsm, sd_after)
+
+            # Mark owner wounded and test Heal All
+            sd_stacked["owner_cat"]["hp"] = 40
+            sd_stacked["owner_cat"]["wounded"] = True
+            await save_player_state(session, uid, fresh_fsm, sd_stacked)
             await companions.cb_heal(_make_callback("screen_heal", uid), fresh_fsm, self.balance, session)
-            await companions.cb_heal_food(_make_callback("heal_food_dead_fish", uid), fresh_fsm, self.balance, session)
-            await companions.cb_heal_apply(_make_callback("heal_apply_dead_fish:owner_baron_murzzi", uid), fresh_fsm, self.balance, session)
+            await companions.cb_heal_all(_make_callback("heal_all_apply", uid), fresh_fsm, self.balance, session)
+            sd_healed = await load_player_state(session, uid, fresh_fsm, self.balance)
+            self.assertEqual(sd_healed["owner_cat"]["hp"], 100)
             await companions.cb_gear(_make_callback("screen_gear", uid), fresh_fsm, self.balance, session)
 
             await shop.cb_shop(_make_callback("screen_shop", uid), fresh_fsm, self.balance, session)
+            await shop_buy.cb_shop_pick(_make_callback("shop_pick_energy_milk", uid), fresh_fsm, self.balance, session)
             await shop_buy.cb_shop_pick(_make_callback("shop_pick_whiskers_pack", uid), fresh_fsm, self.balance, session)
             await shop_buy.cb_shop_buy_qty(_make_callback("shop_buy_qty_whiskers_pack:3", uid), fresh_fsm, self.balance, session)
 
             await npc.cb_npc(_make_callback("screen_npc", uid), fresh_fsm, self.balance, session)
             await npc.cb_hire_npc(_make_callback("screen_hire_npc", uid), fresh_fsm, self.balance, session)
             await npc.cb_hire_npc_apply(_make_callback("hire_npc_brute", uid), fresh_fsm, self.balance, session)
+            await npc.cb_fire_npc(_make_callback("screen_fire_npc", uid), fresh_fsm, self.balance, session)
 
             await inventory.cb_inventory(_make_callback("screen_inventory", uid), fresh_fsm, self.balance, session)
             await profile.cb_profile(_make_callback("screen_profile", uid), fresh_fsm, self.balance, session)
@@ -214,7 +232,7 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             sd_still = await load_player_state(session, uid, fresh_fsm, self.balance)
             self.assertTrue(sd_still["starter_picked"])
 
-            # 8. Duplicate nickname rejection (case-insensitive) for a new user
+            # 8. Duplicate nickname rejection (case-insensitive)
             uid2 = 515151
             fsm2 = _make_fsm(MemoryStorage(), uid2)
             taken_nick = sd_after["nickname"]
@@ -222,12 +240,11 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await start.msg_nick(m_dup, fsm2, self.balance, session)
             self.assertIn("уже занят", m_dup.answer.call_args[0][0])
 
-            # Valid unique manual registration
             m_ok = _make_message("Котик_99", uid2)
             await start.msg_nick(m_ok, fsm2, self.balance, session)
             self.assertEqual(await fsm2.get_state(), start.OnboardingStates.CLUB.state)
 
-            # 9. Admin panel access: non-admin denied, admin (720293880) allowed
+            # 9. Admin panel + Promocodes creation & redemption
             m_non_admin = _make_message("/admin", uid2)
             await admin.cmd_admin(m_non_admin, fsm2, self.balance, session)
             self.assertIn("Недостаточно прав", m_non_admin.answer.call_args[0][0])
@@ -238,17 +255,27 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await admin.cmd_admin(m_adm, fsm_adm, self.balance, session)
             self.assertIn("АДМИН-ПАНЕЛЬ", m_adm.answer.call_args[0][0])
 
-            # Admin privileges grant +1000 fish
             await admin.cb_admin_grant(_make_callback("admin_give_fish", admin_id), fsm_adm, self.balance, session)
             sd_adm = await load_player_state(session, admin_id, fsm_adm, self.balance)
             self.assertEqual(sd_adm["fish"], 1200)
 
-            # Admin self-tests callback
             mock_bot = MagicMock()
             mock_bot.get_me = AsyncMock(return_value=SimpleNamespace(username="ULOV_SL_bot"))
             cb_tests = _make_callback("admin_tests", admin_id)
             await admin.cb_admin_tests(cb_tests, fsm_adm, self.balance, session, mock_bot)
             self.assertIn("ДИАГНОСТИКА", cb_tests.message.edit_text.call_args[0][0])
+
+            # Admin creates promo -> user redeems -> repeat blocked
+            await admin.cb_admin_promo_create(_make_callback("admin_promo_create", admin_id), fsm_adm, self.balance, session)
+            m_create_promo = _make_message("MEOW100 300 15 5 10", admin_id)
+            await admin.msg_admin_promo_create(m_create_promo, fsm_adm, self.balance, session)
+            self.assertIn("MEOW100", m_create_promo.answer.call_args[0][0])
+
+            ok_p, msg_p = await promo.redeem_promocode(session, uid, "meow100", fresh_fsm, self.balance)
+            self.assertTrue(ok_p)
+            self.assertIn("+300 🐟", msg_p)
+            ok_p2, _ = await promo.redeem_promocode(session, uid, "MEOW100", fresh_fsm, self.balance)
+            self.assertFalse(ok_p2)
 
     def test_nickname_validation_and_security(self):
         for valid in ("Барсик_77", "Cat-Pro", "Сабля", "Корабля", "Котик99"):
@@ -265,6 +292,7 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             "ab",
             "admin",
             "аdmin",
+            "пидр",
             "КотоГрад_1",
             "Support",
             "4dm1n",

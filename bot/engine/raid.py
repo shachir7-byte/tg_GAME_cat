@@ -87,6 +87,16 @@ def _has_dorado(state: dict, balance: dict) -> bool:
     return False
 
 
+def _is_protected_cat(cat: dict) -> bool:
+    """Дорогие коты (>= 1000 🐟 или за 🌿 мяту, а также премиум) не сгорают при вайпе, а уходят в нокаут до лечения."""
+    return bool(
+        cat.get("is_owner")
+        or cat.get("premium")
+        or cat.get("cost_catnip", 0) > 0
+        or cat.get("cost_fish", 0) >= 1000
+    )
+
+
 def _handle_wipe(state: dict, team: list, fish_gained: int, balance: dict, used_nine_lives: bool) -> List[dict]:
     state["wipe_count"] = state.get("wipe_count", 0) + 1
     if used_nine_lives:
@@ -100,8 +110,11 @@ def _handle_wipe(state: dict, team: list, fish_gained: int, balance: dict, used_
         if cat.get("is_owner"):
             survivors.append(cat)
             cat["injuries"] = min(3, cat.get("injuries", 0) + 1)
-        elif cat.get("premium"):
-            cat["premium_debuff_ends_at"] = int(time.time() * 1000) + balance.get("premium", {}).get("debuff_hours", 24) * HOUR
+        elif _is_protected_cat(cat):
+            cat["hp"] = 0
+            cat["wounded"] = True
+            if cat.get("premium"):
+                cat["premium_debuff_ends_at"] = int(time.time() * 1000) + balance.get("premium", {}).get("debuff_hours", 24) * HOUR
             survivors.append(cat)
         else:
             lost.append(cat)
@@ -194,8 +207,6 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
             find = _choice(finds)
             loot.append({"item_id": find["id"], "name": find["name"], "image": find["image"], "type": "find"})
             log.append(f"Находка: {find['name']}")
-        for c in team:
-            c["fatigue"] = min(100, c.get("fatigue", 0) + 5)
 
     lost_companions: List[dict] = []
     if not wiped:

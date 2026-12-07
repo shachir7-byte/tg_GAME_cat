@@ -129,3 +129,25 @@ class Transaction(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     player: Mapped["Player"] = relationship(back_populates="transactions")
+
+
+class Promocode(Base):
+    __tablename__ = "promocodes"
+
+    code: Mapped[str] = mapped_column(String(50), primary_key=True)
+    reward_fish: Mapped[int] = mapped_column(Integer, default=0)
+    reward_catnip: Mapped[int] = mapped_column(Integer, default=0)
+    reward_whiskers: Mapped[int] = mapped_column(Integer, default=0)
+    max_uses: Mapped[int] = mapped_column(Integer, default=10)
+    uses_count: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PromocodeUsage(Base):
+    __tablename__ = "promocode_usages"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

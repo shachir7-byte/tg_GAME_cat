@@ -8,7 +8,7 @@ from aiogram.types import Message, CallbackQuery
 from sqlalchemy import select, func, text
 
 from bot.config import ADMIN_IDS, PROXY_URL
-from bot.db.models import Player
+from bot.db.models import Player, Promocode
 from bot.engine.economy import heal_cat, buy_shop_item
 from bot.engine.nicknames import validate_nickname, is_nickname_taken, load_nickname_rules
 from bot.engine.persistence import load_player_state, save_player_state
@@ -23,6 +23,7 @@ router = Router()
 class AdminStates(StatesGroup):
     CHECK_NICK = State()
     BROADCAST = State()
+    CREATE_PROMO = State()
 
 
 def is_admin(user_id: int | None) -> bool:
@@ -42,6 +43,7 @@ def _admin_keyboard():
         [InlineKeyboardButton(text="🎁 Привилегии (себе)", callback_data="admin_privileges")],
         [InlineKeyboardButton(text="👥 Игроки и ники", callback_data="admin_players")],
         [InlineKeyboardButton(text="🔍 Тест никнейма", callback_data="admin_check_nick")],
+        [InlineKeyboardButton(text="🎟 Промокоды", callback_data="admin_promos")],
         [InlineKeyboardButton(text="🐾 Ивент «Дождь» ×2", callback_data="admin_rain_now")],
         [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🏠 В меню", callback_data="menu")],
@@ -330,4 +332,111 @@ async def msg_admin_broadcast(message: Message, state: FSMContext, balance: dict
         message,
         f"📢 Рассылка завершена: доставлено <b>{sent}</b>, ошибок <b>{failed}</b>.",
         keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ В админку", callback_data="admin_panel")]], show_nav=False),
+    )
+
+
+@router.callback_query(F.data == "admin_promos")
+async def cb_admin_promos(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    await state.set_state(None)
+    res = await db_session.execute(select(Promocode).order_by(Promocode.created_at.desc()).limit(15))
+    promos = res.scalars().all()
+    if not promos:
+        lines = ["Промокодов пока нет."]
+        buttons = []
+    else:
+        lines = [
+            f"{'🟢' if p.active else '🔴'} <code>{esc(p.code)}</code> — "
+            f"+{p.reward_fish}🐟 +{p.reward_catnip}🌿 +{p.reward_whiskers}✂️ "
+            f"({p.uses_count}/{p.max_uses})"
+            for p in promos
+        ]
+        buttons = [
+            [InlineKeyboardButton(
+                text=f"{'🔴 Выкл' if p.active else '🟢 Вкл'} {p.code}",
+                callback_data=f"admin_promo_toggle_{p.code}",
+            )]
+            for p in promos[:6]
+        ]
+    buttons.insert(0, [InlineKeyboardButton(text="➕ Создать промокод", callback_data="admin_promo_create")])
+    buttons.append([InlineKeyboardButton(text="◀️ В админку", callback_data="admin_panel")])
+    text = "🎟 <b>ПРОМОКОДЫ</b>\n━━━━━━━━━━━━━━\n" + "\n".join(lines)
+    await send_screen(callback, text, keyboard=build_keyboard(buttons, show_nav=False))
+
+
+@router.callback_query(F.data.startswith("admin_promo_toggle_"))
+async def cb_admin_promo_toggle(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    code = callback.data.split("_", 3)[3]
+    res = await db_session.execute(select(Promocode).where(Promocode.code == code))
+    promo = res.scalar_one_or_none()
+    if promo:
+        promo.active = not promo.active
+        await db_session.commit()
+    await cb_admin_promos(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data == "admin_promo_create")
+async def cb_admin_promo_create(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    await state.set_state(AdminStates.CREATE_PROMO)
+    await send_screen(
+        callback,
+        "➕ <b>Создание промокода</b>\n\n"
+        "Отправьте в формате:\n<code>КОД РЫБА МЯТА УСЫ ЛИМИТ</code>\n"
+        "Например: <code>CAT500 500 25 10 50</code>\n"
+        "(игроки активируют через /promo КОД или кнопку 🎟 Промокод)",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_promos")]], show_nav=False),
+    )
+
+
+@router.message(AdminStates.CREATE_PROMO)
+async def msg_admin_promo_create(message: Message, state: FSMContext, balance: dict, db_session):
+    if not is_admin(message.from_user.id):
+        await _deny(message)
+        return
+    if not message.text:
+        await send_screen(message, "Отправьте параметры промокода текстом.")
+        return
+    parts = message.text.strip().split()
+    if len(parts) != 5 or not all(p.isdigit() for p in parts[1:]):
+        await send_screen(
+            message,
+            "❌ Неверный формат. Пример: <code>CAT500 500 25 10 50</code>",
+            keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_promos")]], show_nav=False),
+        )
+        return
+    code = parts[0].upper()[:50]
+    fish, catnip, whiskers, limit = (max(0, int(x)) for x in parts[1:])
+    limit = max(1, limit)
+    res = await db_session.execute(select(Promocode).where(Promocode.code == code))
+    existing = res.scalar_one_or_none()
+    if existing:
+        existing.reward_fish = fish
+        existing.reward_catnip = catnip
+        existing.reward_whiskers = whiskers
+        existing.max_uses = limit
+        existing.active = True
+    else:
+        db_session.add(Promocode(
+            code=code,
+            reward_fish=fish,
+            reward_catnip=catnip,
+            reward_whiskers=whiskers,
+            max_uses=limit,
+            uses_count=0,
+            active=True,
+        ))
+    await db_session.commit()
+    await state.set_state(None)
+    await send_screen(
+        message,
+        f"✅ Промокод <code>{esc(code)}</code> сохранён: +{fish}🐟 +{catnip}🌿 +{whiskers}✂️ (лимит {limit})",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="🎟 К промокодам", callback_data="admin_promos")]], show_nav=False),
     )

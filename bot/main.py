@@ -19,7 +19,7 @@ from bot.config import BOT_TOKEN, PROXY_URL
 from bot.db.models import Player
 from bot.db.session import AsyncSessionLocal, init_db
 from bot.engine.state import load_balance
-from bot.handlers import admin, start, menu, locations, raid, companions, shop, npc, inventory, profile, shop_buy, fallback
+from bot.handlers import admin, start, menu, locations, raid, companions, shop, npc, inventory, profile, shop_buy, promo, fallback
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALANCE_PATH = os.path.join(ROOT_DIR, "data", "balance.json")
@@ -118,6 +118,7 @@ def build_dispatcher(balance: dict) -> Dispatcher:
     dp.include_router(npc.router)
     dp.include_router(inventory.router)
     dp.include_router(profile.router)
+    dp.include_router(promo.router)
     dp.include_router(fallback.router)
     return dp
 

@@ -1,3 +1,4 @@
+import math
 from aiogram import Router, F
 from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
@@ -40,20 +41,41 @@ async def cb_shop_pick(callback: CallbackQuery, state: FSMContext, balance: dict
         await callback.answer("Товар не найден")
         return
     text = (
-        f"🛍 <b>{esc(item.get('name', ''))}</b>\n"
+        f"🛍 <b>Покупка: {esc(item.get('name', ''))}</b>\n"
         f"<i>({esc(item.get('desc', ''))})</i>\n"
-        f"Цена за 1: {_item_price_label(item, 1)}\n\n"
-        f"{_wallet(sd)}\n\nВыберите количество:"
+        f"Цена за 1 шт.: {_item_price_label(item, 1)}\n\n"
+        f"{_wallet(sd)}\n\nВыберите нужное количество:"
     )
     buttons = []
-    for qty in (1, 3, 5, 10):
-        mark = "✅" if _can_afford_item(sd, item, qty) else "❌"
-        buttons.append([InlineKeyboardButton(
-            text=f"{mark} Купить ×{qty} ({_item_price_label(item, qty)})",
-            callback_data=f"shop_buy_qty_{item_id}:{qty}",
-        )])
+    if item_id == "energy_milk":
+        per_unit = int(item.get("amount", 50))
+        cap = int(sd.get("energy_cap", 100))
+        cur = int(sd.get("energy", 0))
+        need = max(0, cap - cur)
+        qty_max = max(1, math.ceil(need / per_unit)) if need > 0 else 1
+        options = [1, 2]
+        if qty_max not in options:
+            options.append(qty_max)
+        for qty in options:
+            mark = "✅" if _can_afford_item(sd, item, qty) else "❌"
+            gain = per_unit * qty
+            label = (
+                f"{mark} До макс. (+{need} ⚡ • {_item_price_label(item, qty)})"
+                if qty == qty_max and need > 0 and qty not in (1, 2)
+                else f"{mark} +{gain} ⚡ ({_item_price_label(item, qty)})"
+            )
+            buttons.append([InlineKeyboardButton(text=label, callback_data=f"shop_buy_qty_{item_id}:{qty}")])
+    else:
+        amount = int(item.get("amount", 1))
+        unit = "✂️" if item_id == "whiskers_pack" else "🗝"
+        for qty in (1, 3, 5, 10):
+            mark = "✅" if _can_afford_item(sd, item, qty) else "❌"
+            buttons.append([InlineKeyboardButton(
+                text=f"{mark} ×{qty} (+{amount * qty} {unit} • {_item_price_label(item, qty)})",
+                callback_data=f"shop_buy_qty_{item_id}:{qty}",
+            )])
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="screen_shop")])
-    await send_screen(callback, text, keyboard=build_keyboard(buttons, cols=2))
+    await send_screen(callback, text, keyboard=build_keyboard(buttons, cols=2 if item_id != "energy_milk" else 1))
 
 
 @router.callback_query(F.data.startswith("shop_buy_qty_"))

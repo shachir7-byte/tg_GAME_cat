@@ -1,6 +1,6 @@
 import time
 import random
-from typing import Dict, Any, List, Tuple
+from typing import List
 
 DAY_MS = 24 * 60 * 60 * 1000
 
@@ -13,38 +13,22 @@ def calc_daily_income(state: dict, balance: dict) -> float:
 
 
 def pay_salaries(state: dict, balance: dict) -> List[dict]:
+    """Зарплаты вожаков отменены: вожаки работают без списания 🐟 до месячного вайпа."""
     sync_state(state, int(time.time() * 1000), balance)
-    now = int(time.time() * 1000)
-    last_pay = state.get("_last_payday", state.get("created_at", now))
-    days = int((now - last_pay) // DAY_MS)
-    if days < 1:
-        return []
-    state["_last_payday"] = now
-    gone: List[dict] = []
-    for n in state.get("npc_hired", []):
-        if n.get("on_leave"):
-            continue
-        cost = n.get("salary_per_day", 0) * days
-        if state.get("fish", 0) >= cost:
-            state["fish"] -= cost
-            n["debt"] = 0
-        else:
-            n["debt"] = n.get("debt", 0) + cost
-            n["on_leave"] = True
-            n["leave_ends_at"] = now + DAY_MS
-            gone.append(n)
-    return gone
+    return []
 
 
 def hire_npc(state: dict, npc_id: str, npc_template: dict, balance: dict) -> dict:
     from bot.engine.timers import calc_npc_capacity
     cap = calc_npc_capacity(state, balance)
-    cur = len([n for n in state.get("npc_hired", []) if not n.get("on_leave")])
+    cur = len(state.get("npc_hired", []))
     if cur >= cap:
-        return {"ok": False, "error": "Нет слотов НПС"}
+        return {"ok": False, "error": "Нет свободных слотов вожаков"}
+    if any(n.get("template_id") == npc_id for n in state.get("npc_hired", [])):
+        return {"ok": False, "error": "Этот вожак уже в команде"}
     cost = npc_template.get("hire_cost", 0)
     if state.get("fish", 0) < cost:
-        return {"ok": False, "error": "Недостаточно 🐟"}
+        return {"ok": False, "error": f"Недостаточно 🐟 (нужно {cost}, есть {state.get('fish', 0)})"}
     state["fish"] -= cost
     npc = {
         "id": f"npc_{npc_id}_{int(time.time() * 1000)}",
@@ -52,7 +36,7 @@ def hire_npc(state: dict, npc_id: str, npc_template: dict, balance: dict) -> dic
         "name": npc_template["name"],
         "image": npc_template["image"],
         "hired_at": int(time.time() * 1000),
-        "salary_per_day": npc_template["salary_per_day"],
+        "salary_per_day": 0,
         "bonus_str": npc_template.get("bonus_str", 0),
         "bonus_loot_pct": npc_template.get("bonus_loot_pct", 0),
         "bonus_energy_cap": npc_template.get("bonus_energy_cap", 0),
@@ -73,7 +57,7 @@ def fire_npc(state: dict, npc_id: str) -> dict:
         if n["id"] == npc_id:
             state["npc_hired"].pop(i)
             return {"ok": True}
-    return {"ok": False, "error": "НПС не найден"}
+    return {"ok": False, "error": "Вожак не найден"}
 
 
 def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
@@ -108,14 +92,22 @@ def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
     return {"ok": True, "qty": qty, "amount": amount}
 
 
-def heal_cat(state: dict, cat: dict, food: dict, whiskers_spent: int) -> dict:
-    mult = food.get("mult", 1.0)
-    hp_restored = int(whiskers_spent * 10 * mult)
-    cat["hp"] = min(cat.get("max_hp", 100), cat.get("hp", 0) + hp_restored)
+def heal_cat(state: dict, cat: dict, heal_tier: dict, whiskers_spent: int = None) -> dict:
+    """Лечение кота за ✂️ Усы по тиру 💊 (или явным количеством усов для совместимости)."""
+    cost = whiskers_spent if whiskers_spent is not None else int(heal_tier.get("cost_whiskers", 1))
+    if "heal_hp" in heal_tier:
+        hp_restored = int(heal_tier["heal_hp"])
+    else:
+        mult = heal_tier.get("mult", 1.0)
+        hp_restored = int(cost * 10 * mult)
+    before = int(cat.get("hp", 0))
+    max_hp = int(cat.get("max_hp", 100))
+    cat["hp"] = min(max_hp, before + hp_restored)
+    actual_restored = cat["hp"] - before
     cat["wounded"] = False
     cat["wound_ends_at"] = None
-    state["whiskers"] = max(0, state.get("whiskers", 0) - whiskers_spent)
-    return {"hpRestored": hp_restored, "newHp": cat["hp"]}
+    state["whiskers"] = max(0, state.get("whiskers", 0) - cost)
+    return {"hpRestored": actual_restored, "newHp": cat["hp"], "whiskersSpent": cost}
 
 
 def sell_loot(state: dict, item_id: str, qty: int, price_per_unit: int) -> dict:
@@ -145,6 +137,4 @@ def rotate_shop_if_needed(state: dict, balance: dict, shop_items: list, now: int
 
 
 def check_salary_cap(state: dict, balance: dict) -> bool:
-    total = sum(n.get("salary_per_day", 0) for n in state.get("npc_hired", []))
-    daily = balance.get("game", {}).get("daily_income_range", [520, 600])[0]
-    return total <= daily * 0.60
+    return True

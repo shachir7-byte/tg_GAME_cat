@@ -64,10 +64,9 @@
     { "id": "wanderer", "name": "Шатун", "hire_cost": 250, "salary_per_day": 55, "temp_npc_chance": 0.25, "temp_npc_interval_hours": 24, "desc": "25% шанс привести временного НПС (раз в 24ч)", "image": "🧳" }
   ],
   "foods": [
-    { "id": "dead_fish", "name": "Дохлая рыбка", "cost_fish": 20, "cost_scrap": 2, "mult": 0.5, "desc": "Дешёвый корм, слабо лечит." },
-    { "id": "fresh_fish", "name": "Свежая рыба", "cost_fish": 45, "cost_scrap": 5, "mult": 1.0, "desc": "Стандартный корм." },
-    { "id": "canned_food", "name": "Консервы", "cost_fish": 80, "cost_scrap": 9, "mult": 1.5, "desc": "Питательный корм." },
-    { "id": "dorado", "name": "Дорадо", "cost_fish": 160, "cost_catnip": 25, "mult": 2.5, "desc": "Элитный корм. -5% шанс вайпа на 1 вылазку.", "wipe_reduce": 0.05 }
+    { "id": "small_heal", "name": "💊 Малый хил", "cost_whiskers": 1, "heal_hp": 20, "desc": "Восстанавливает +20 ❤️ за 1 ✂️." },
+    { "id": "medium_heal", "name": "💊 Средний хил", "cost_whiskers": 3, "heal_hp": 70, "desc": "Восстанавливает +70 ❤️ за 3 ✂️ (выгоднее)." },
+    { "id": "large_heal", "name": "💊 Большой хил", "cost_whiskers": 5, "heal_hp": 150, "desc": "Полностью лечит кота (+150 ❤️) за 5 ✂️." }
   ],
   "locations": [
     { "id": "yard", "name": "🏠 Двор", "min_level": 1, "danger": 0, "wipe": false, "time_min": 10, "energy_cost": 20, "fish_min": 120, "fish_max": 160, "features": ["Обучение, безопасно"] },

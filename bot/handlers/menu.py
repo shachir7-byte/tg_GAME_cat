@@ -15,7 +15,7 @@ def _squad_power(sd: dict, balance: dict) -> int:
     if sd.get("owner_cat"):
         team.append(sd["owner_cat"])
     for c in sd.get("companions", []):
-        if c.get("alive"):
+        if c.get("alive") and c.get("hp", 100) > 0:
             team.append(c)
     p = 0.0
     for c in team:
@@ -25,8 +25,7 @@ def _squad_power(sd: dict, balance: dict) -> int:
     if club and club.get("bonus_type") == "str":
         p *= 1 + club.get("bonus_value", 0) / 100
     for n in sd.get("npc_hired", []):
-        if not n.get("on_leave"):
-            p += n.get("bonus_str", 0)
+        p += n.get("bonus_str", 0)
     return int(p)
 
 
@@ -66,11 +65,12 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
 
     buttons = [
         [InlineKeyboardButton(text="📍 Локации и вылазки", callback_data="screen_locations")],
-        [InlineKeyboardButton(text="🐱 Мои коты", callback_data="screen_companions")],
+        [InlineKeyboardButton(text="🐱 Отряд котов", callback_data="screen_companions")],
         [InlineKeyboardButton(text="🛒 Лавка NPC", callback_data="screen_shop")],
-        [InlineKeyboardButton(text="👥 НПС-коты", callback_data="screen_npc")],
+        [InlineKeyboardButton(text="👑 Вожаки", callback_data="screen_npc")],
         [InlineKeyboardButton(text="🎒 Инвентарь", callback_data="screen_inventory")],
         [InlineKeyboardButton(text="⚙️ Профиль", callback_data="screen_profile")],
+        [InlineKeyboardButton(text="🎟 Промокод", callback_data="screen_promo")],
         [InlineKeyboardButton(text="❓ О городе", callback_data="screen_help")],
     ]
     from bot.handlers.admin import is_admin
@@ -90,10 +90,10 @@ async def cb_help(callback: CallbackQuery, state: FSMContext, balance: dict, db_
     per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
     text = (
         "📖 <b>СПРАВКА ПО КОТОГРАДУ</b>\n\n"
-        "• 📍 <b>Локации и вылазки</b> — отправляйте отряд за 🐟 рыбой, 🧶 скрапом и артефактами. Опасные локации дают больше, но есть риск вайпа.\n"
-        "• 🐱 <b>Мои коты</b> — найм копий котов (×N умножает их статы без уровней!), лечение ✂️ усами и экипировка.\n"
-        "• 🛒 <b>Лавка NPC</b> — покупка ✂️ усов, ⚡ энерго-молока и 🗝 ключей кейсов партиями (×1/×3/×5/×10).\n"
-        "• 👥 <b>НПС-коты</b> — работники с пассивными бонусами; их зарплата списывается раз в 24ч.\n"
+        "• 📍 <b>Локации и вылазки</b> — отправляйте отряд за 🐟 рыбой, 🧶 скрапом и лутом (есть кнопка отбегать всю энергию сразу).\n"
+        "• 🐱 <b>Отряд котов</b> — найм боевых котов (×N умножает силу), лечение 💊 за ✂️ усы и экипировка. Дорогие коты (от 1000 🐟 или 🌿) не сгорают при вайпе!\n"
+        "• 🛒 <b>Лавка NPC</b> — покупка ✂️ усов, ⚡ энерго-молока и 🗝 ключей.\n"
+        "• 👑 <b>Вожаки</b> — особые коты с постоянными баффами без зарплаты (слоты открываются с уровнем).\n"
         "• 🎒 <b>Инвентарь</b> — артефакты и находки из вылазок.\n"
         f"• 📈 <b>Экономика:</b> город приносит +{per_hour} 🐟/ч пассивно (до 24ч офлайн). Энергия ⚡ восстанавливается сама каждую минуту."
     )

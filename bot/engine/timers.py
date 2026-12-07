@@ -42,42 +42,22 @@ def sync_state(state: dict, now: int = None, balance: dict = None) -> dict:
             acc -= whole
         state["passive_fish_accrued"] = round(acc, 4)
 
-    fatigue_cfg = balance.get("fatigue", {})
-    decline = fatigue_cfg.get("decline_per_hour_percent", 10)
-
-    def _dec_fatigue(cat: dict) -> None:
-        f = cat.get("fatigue", 0) - dh * decline
-        if f < 0:
-            f = 0
-        cat["fatigue"] = round(f * 100) / 100
-
-    if state.get("owner_cat"):
-        _dec_fatigue(state["owner_cat"])
-    for c in state.get("companions", []):
-        _dec_fatigue(c)
-
     def _heal_wound(cat: dict) -> None:
         if cat.get("wounded") and cat.get("wound_ends_at") and now >= cat["wound_ends_at"]:
-            cat["wounded"] = False
-            cat["wound_ends_at"] = None
-            cat["hp"] = cat.get("max_hp", 100)
+            if cat.get("hp", 0) > 0:
+                cat["wounded"] = False
+                cat["wound_ends_at"] = None
+                cat["hp"] = cat.get("max_hp", 100)
 
     if state.get("owner_cat"):
         _heal_wound(state["owner_cat"])
     for c in state.get("companions", []):
         _heal_wound(c)
 
-    for n in state.get("npc_hired", []):
-        if n.get("on_leave") and n.get("leave_ends_at") and now >= n["leave_ends_at"]:
-            n["on_leave"] = False
-            n["leave_ends_at"] = None
-
     ge = state.get("global_event")
     if ge and ge.get("expires_at") and now >= ge["expires_at"]:
         state["global_event"] = None
 
-    prem = balance.get("premium", {})
-    debuff_ms = prem.get("debuff_hours", 24) * HOUR
     for cat in [state.get("owner_cat")] + state.get("companions", []):
         if cat and cat.get("premium_debuff_ends_at") and now >= cat["premium_debuff_ends_at"]:
             cat["premium_debuff_ends_at"] = None
@@ -93,11 +73,6 @@ def get_effective_stats(cat: dict, balance: dict) -> dict:
     end = cat["stats"]["end"] * count
     lck = cat["stats"]["lck"] * count
     ins = cat["stats"]["ins"] * count
-
-    fc = balance.get("fatigue", {})
-    if cat.get("fatigue", 0) >= fc.get("stats_penalty_threshold", 80):
-        m = 1 - fc.get("stats_penalty_percent", 20) / 100
-        str_v *= m; agi *= m; end *= m; lck *= m; ins *= m
 
     if cat.get("wounded"):
         m = 0.8
@@ -117,8 +92,7 @@ def get_effective_stats(cat: dict, balance: dict) -> dict:
 def calc_energy_cap(state: dict, balance: dict) -> int:
     cap = balance.get("energy", {}).get("cap", 100)
     for n in state.get("npc_hired", []):
-        if not n.get("on_leave"):
-            cap += n.get("bonus_energy_cap", 0)
+        cap += n.get("bonus_energy_cap", 0)
     club = state.get("club")
     if club and club.get("bonus_type") == "energy_cap":
         cap += club.get("bonus_value", 0)
