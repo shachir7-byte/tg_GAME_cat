@@ -18,12 +18,19 @@ async def cb_shop(callback: CallbackQuery, state: FSMContext, balance: dict, db_
         f"💰 <b>Баланс:</b> 🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | "
         f"✂️ {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | ⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}"
     )
-    text = f"🛒 <b>ЛАВКА NPC</b> (обновление раз в 24ч)\n{wallet}\n\n"
+    text = f"🛒 <b>ЛАВКА КОТОГРАДА</b>\n{wallet}\n\n<b>Расходники:</b>\n"
     for it in inv:
         price = f"{it.get('cost_fish', 0)} 🐟" if it.get("cost_fish") is not None else f"{it.get('cost_catnip', 0)} 🌿"
         text += f"• <b>{esc(it.get('name', ''))}</b> — {price}\n  <i>({esc(it.get('desc', ''))})</i>\n"
-    await save_player_state(db_session, callback.from_user.id, state, sd)
-    await send_screen(callback, text, keyboard=build_keyboard([
+
+    buttons = [
         [InlineKeyboardButton(text=f"🛍 {it.get('name', '')}", callback_data=f"shop_pick_{it.get('id')}")]
         for it in inv
-    ] + [[InlineKeyboardButton(text="◀️ Назад", callback_data="menu")]]))
+    ]
+    buttons.append([InlineKeyboardButton(text="💊 Лечение котов (хилки)", callback_data="screen_heal")])
+    buttons.append([InlineKeyboardButton(text="🛡 Купить экипировку", callback_data="shop_gear_list")])
+    buttons.append([InlineKeyboardButton(text="🏛 Торговая площадка (скоро)", callback_data="shop_market_soon")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="menu")])
+
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await send_screen(callback, text, keyboard=build_keyboard(buttons))

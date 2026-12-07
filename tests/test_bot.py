@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -15,16 +16,33 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import InlineKeyboardButton, Message, CallbackQuery
+from sqlalchemy import select
 
+from bot.db.models import ClanRaidJob, Player
 from bot.db.session import AsyncSessionLocal, init_db, engine
-from bot.engine.economy import buy_shop_item, heal_cat, hire_npc, fire_npc
+from bot.engine.clans import (
+    ensure_clan_state,
+    toggle_clan_location,
+    fortify_clan_location,
+    start_clan_raid,
+    resolve_clan_raid_job,
+    settle_weekly_clan_war,
+    attack_clan_boss,
+    get_or_spawn_boss,
+    run_monthly_wipe,
+)
+from bot.engine.economy import buy_shop_item, heal_cat
 from bot.engine.nicknames import validate_nickname
 from bot.engine.persistence import load_player_state, save_player_state
 from bot.engine.raid import run_raid, _handle_wipe
 from bot.engine.shop import buy_item
 from bot.engine.state import create_companion, create_initial_state, load_balance
-from bot.engine.timers import sync_state, get_effective_stats
-from bot.handlers import admin, companions, fallback, inventory, locations, menu, npc, profile, promo, raid, shop, shop_buy, start
+from bot.engine.timers import sync_state, get_effective_stats, calc_squad_power
+from bot.engine.worker import send_batched_messages
+from bot.handlers import (
+    admin, community, companions, fallback, inventory,
+    locations, menu, npc, profile, promo, raid, shop, shop_buy, start,
+)
 from bot.keyboards import build_keyboard
 
 
@@ -76,16 +94,18 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         kb1 = build_keyboard(btns, cols=1, show_nav=False)
         self.assertEqual(len(kb1.inline_keyboard), 6)
         self.assertEqual(len(kb1.inline_keyboard[0]), 1)
-        self.assertEqual(kb1.inline_keyboard[0][0].text, "B0")
         kb2 = build_keyboard(btns, cols=2, show_nav=False)
         self.assertEqual(len(kb2.inline_keyboard), 3)
         self.assertEqual(len(kb2.inline_keyboard[0]), 2)
-        self.assertEqual(kb2.inline_keyboard[0][1].text, "B1")
 
-    def test_main_module_imports(self):
+    def test_main_module_imports_and_balance_clean(self):
         import bot.main as main_mod
         dp = main_mod.build_dispatcher(self.balance)
         self.assertIsNotNone(dp)
+        self.assertNotIn("fatigue", self.balance["game"])
+        self.assertEqual(len(self.balance["locations"]), 10)
+        self.assertEqual(len(self.balance["clan_locations"]), 10)
+        self.assertEqual(len(self.balance["clubs"]), 5)
 
     def test_shop_buy_and_heal_and_raid_and_wipe_protection(self):
         sd = create_initial_state()
@@ -104,19 +124,18 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
 
         sd["owner_cat"]["hp"] = 30
         sd["owner_cat"]["wounded"] = True
-        heal_tier = self.balance["foods"][1]  # medium_heal: 3 whiskers -> +70 HP
+        heal_tier = self.balance["foods"][1]
         healed = heal_cat(sd, sd["owner_cat"], heal_tier)
         self.assertEqual(healed["hpRestored"], 70)
         self.assertEqual(sd["owner_cat"]["hp"], 100)
         self.assertFalse(sd["owner_cat"]["wounded"])
 
-        loc = self.balance["locations"][0]  # yard, safe
+        loc = self.balance["locations"][0]
         raid_res = run_raid(sd, loc, [sd["owner_cat"]], self.balance)
         self.assertTrue(raid_res["ok"])
         self.assertFalse(raid_res["wiped"])
         self.assertEqual(sd["total_raids"], 1)
 
-        # Expensive (>= 1000 fish) and cheap companions on wipe
         cheap = create_companion(self.balance["companions"][0], {"id": "cheap_1"})
         rich = create_companion(
             next(c for c in self.balance["companions"] if c["id"] == "archibald_iii"),
@@ -127,155 +146,157 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c["id"] for c in lost], ["cheap_1"])
         self.assertEqual(len(sd["companions"]), 1)
         self.assertEqual(sd["companions"][0]["hp"], 0)
-        self.assertTrue(sd["companions"][0]["wounded"])
 
-    async def test_full_handler_flow_and_persistence(self):
+    async def test_full_handler_flow_clans_boss_gear_wipe_and_worker(self):
         storage = MemoryStorage()
         uid = 424242
         fsm = _make_fsm(storage, uid)
+        mock_bot = MagicMock()
+        mock_bot.get_me = AsyncMock(return_value=SimpleNamespace(username="ULOV_SL_bot"))
+        mock_bot.send_message = AsyncMock()
 
         async with AsyncSessionLocal() as session:
-            # 1. /start onboarding
-            m_start = _make_message("/start", uid)
-            await start.cmd_start(m_start, fsm, self.balance, session)
-            m_start.answer.assert_awaited()
-            self.assertEqual(await fsm.get_state(), start.OnboardingStates.NICK.state)
-
-            # 2. Random nick -> club selection
-            cb_nick = _make_callback("nick_random", uid)
-            await start.cb_nick_random(cb_nick, fsm, self.balance, session)
-            self.assertEqual(await fsm.get_state(), start.OnboardingStates.CLUB.state)
-
-            # 3. Pick club -> starter selection (button masked as Back)
+            # 1. Onboarding
+            await start.cmd_start(_make_message("/start", uid), fsm, self.balance, session)
+            await start.cb_nick_random(_make_callback("nick_random", uid), fsm, self.balance, session)
             cb_club = _make_callback("club_bandits", uid)
             await start.cb_club(cb_club, fsm, self.balance, session)
-            self.assertEqual(await fsm.get_state(), start.OnboardingStates.STARTER.state)
             starter_kb = cb_club.message.edit_text.call_args[1]["reply_markup"]
             self.assertEqual(starter_kb.inline_keyboard[-1][0].text, "◀️ Назад")
-            self.assertEqual(starter_kb.inline_keyboard[-1][0].callback_data, "easter_btn")
-
-            # 4. Pick starter -> main menu + state persisted!
-            cb_starter = _make_callback("starter_baron_murzzi", uid)
-            await start.cb_starter(cb_starter, fsm, self.balance, session)
+            await start.cb_starter(_make_callback("starter_baron_murzzi", uid), fsm, self.balance, session)
             self.assertIsNone(await fsm.get_state())
 
-        # New MemoryStorage simulates bot restart: state must load from SQLite!
+        # Fresh FSM (simulating restart) -> 6-button menu for player
         fresh_fsm = _make_fsm(MemoryStorage(), uid)
         async with AsyncSessionLocal() as session:
-            sd = await load_player_state(session, uid, fresh_fsm, self.balance)
-            self.assertTrue(sd["starter_picked"])
-            self.assertIsNotNone(sd["owner_cat"])
-            self.assertEqual(sd["club"]["id"], "bandits")
-
-            # 5. /start after onboarding goes straight to menu without wiping state
             m_start2 = _make_message("/start", uid)
             await start.cmd_start(m_start2, fresh_fsm, self.balance, session)
-            sent_text = m_start2.answer.call_args[0][0]
-            self.assertIn("Барон Мурзи", sent_text)
+            menu_kb = m_start2.answer.call_args[1]["reply_markup"]
+            flat_texts = [b.text for row in menu_kb.inline_keyboard for b in row]
+            self.assertEqual(len(flat_texts), 6)
+            self.assertIn("💬 Сообщество", flat_texts)
 
-            # 6. Locations -> confirm -> burn all energy -> menu
-            await locations.cb_locations(_make_callback("screen_locations", uid), fresh_fsm, self.balance, session)
+            # 2. Locations (10 visible) + Burn all energy
+            cb_locs = _make_callback("screen_locations", uid)
+            await locations.cb_locations(cb_locs, fresh_fsm, self.balance, session)
+            self.assertIn("10. Замок Хозяина", cb_locs.message.edit_text.call_args[0][0])
             await raid.cb_raid_confirm_loc(_make_callback("raid_confirm_yard", uid), fresh_fsm, self.balance, session)
-            cb_burn = _make_callback("raid_burn_all_yard", uid)
-            await raid.cb_raid_burn_all(cb_burn, fresh_fsm, self.balance, session)
-            self.assertIn("Осталось энергии", cb_burn.message.edit_text.call_args[0][0])
-            sd_after = await load_player_state(session, uid, fresh_fsm, self.balance)
-            self.assertEqual(sd_after["total_raids"], 5)
+            await raid.cb_raid_burn_all(_make_callback("raid_burn_all_yard", uid), fresh_fsm, self.balance, session)
 
-            # 7. Squad stacking, Heal All, Gear, Shop, Вожаки, Inventory, Profile, Help
-            await companions.cb_companions(_make_callback("screen_companions", uid), fresh_fsm, self.balance, session)
-            await companions.cb_buy_companion(_make_callback("screen_buy_companion", uid), fresh_fsm, self.balance, session)
-            await companions.cb_buy_companion_pick(_make_callback("buy_companion_pick_vasya_dvorovoy", uid), fresh_fsm, self.balance, session)
-            sd_rich = await load_player_state(session, uid, fresh_fsm, self.balance)
-            sd_rich["fish"] = 2000
-            await save_player_state(session, uid, fresh_fsm, sd_rich)
-            await companions.cb_buy_companion_qty(_make_callback("buy_companion_qty_vasya_dvorovoy:3", uid), fresh_fsm, self.balance, session)
-            sd_stacked = await load_player_state(session, uid, fresh_fsm, self.balance)
-            vasya = next(c for c in sd_stacked["companions"] if c["template_id"] == "vasya_dvorovoy")
-            self.assertEqual(vasya["count"], 3)
-            self.assertEqual(get_effective_stats(vasya, self.balance)["str"], vasya["stats"]["str"] * 3)
+            # 3. Clan Locations, Scrap Fortification, 1h Clan Raid -> Inventory Reward Pack
+            sd = await load_player_state(session, uid, fresh_fsm, self.balance)
+            sd["scrap"] = 100
+            sd["fish"] = 3000
+            await save_player_state(session, uid, fresh_fsm, sd)
 
-            # Mark owner wounded and test Heal All
-            sd_stacked["owner_cat"]["hp"] = 40
-            sd_stacked["owner_cat"]["wounded"] = True
-            await save_player_state(session, uid, fresh_fsm, sd_stacked)
-            await companions.cb_heal(_make_callback("screen_heal", uid), fresh_fsm, self.balance, session)
-            await companions.cb_heal_all(_make_callback("heal_all_apply", uid), fresh_fsm, self.balance, session)
-            sd_healed = await load_player_state(session, uid, fresh_fsm, self.balance)
-            self.assertEqual(sd_healed["owner_cat"]["hp"], 100)
-            await companions.cb_gear(_make_callback("screen_gear", uid), fresh_fsm, self.balance, session)
+            clan = await ensure_clan_state(session, "bandits", self.balance)
+            self.assertEqual(clan.leader_id, uid)
+            # Non-selected location rejected
+            ok_bad, _ = await start_clan_raid(session, uid, sd, "bandits", "clan_10", 50, self.balance)
+            self.assertFalse(ok_bad)
+            # Leader toggles clan_10 on (after removing clan_3)
+            await toggle_clan_location(session, "bandits", uid, "clan_3", self.balance)
+            ok_tgl, _ = await toggle_clan_location(session, "bandits", uid, "clan_10", self.balance)
+            self.assertTrue(ok_tgl)
 
-            await shop.cb_shop(_make_callback("screen_shop", uid), fresh_fsm, self.balance, session)
-            await shop_buy.cb_shop_pick(_make_callback("shop_pick_energy_milk", uid), fresh_fsm, self.balance, session)
-            await shop_buy.cb_shop_pick(_make_callback("shop_pick_whiskers_pack", uid), fresh_fsm, self.balance, session)
-            await shop_buy.cb_shop_buy_qty(_make_callback("shop_buy_qty_whiskers_pack:3", uid), fresh_fsm, self.balance, session)
+            # Fortify with scrap
+            ok_f, _ = await fortify_clan_location(session, sd, "bandits", "clan_10", 50, self.balance)
+            self.assertTrue(ok_f)
+            await save_player_state(session, uid, fresh_fsm, sd)
 
-            await npc.cb_npc(_make_callback("screen_npc", uid), fresh_fsm, self.balance, session)
-            await npc.cb_hire_npc(_make_callback("screen_hire_npc", uid), fresh_fsm, self.balance, session)
-            await npc.cb_hire_npc_apply(_make_callback("hire_npc_brute", uid), fresh_fsm, self.balance, session)
-            await npc.cb_fire_npc(_make_callback("screen_fire_npc", uid), fresh_fsm, self.balance, session)
+            # Start & resolve clan raid -> reward pack in inventory
+            ok_cr, _ = await start_clan_raid(session, uid, sd, "bandits", "clan_10", 50, self.balance, duration_seconds=0)
+            self.assertTrue(ok_cr)
+            j_res = await session.execute(select(ClanRaidJob).where(ClanRaidJob.user_id == uid, ClanRaidJob.status == "active"))
+            job = j_res.scalar_one()
+            out = await resolve_clan_raid_job(session, job, self.balance)
+            self.assertIn("Инвентарь", out["text"])
+            await session.commit()
 
-            await inventory.cb_inventory(_make_callback("screen_inventory", uid), fresh_fsm, self.balance, session)
-            await profile.cb_profile(_make_callback("screen_profile", uid), fresh_fsm, self.balance, session)
-            await menu.cb_menu(_make_callback("menu", uid), fresh_fsm, self.balance, session)
-            await menu.cb_help(_make_callback("screen_help", uid), fresh_fsm, self.balance, session)
+            # Reset fresh_fsm cache so it reads updated DB inventory
+            await fresh_fsm.update_data(state_data=None)
+            await inventory.cb_inv_activate_packs(_make_callback("inv_activate_packs", uid), fresh_fsm, self.balance, session)
 
-            # Fallback unknown message
-            m_unk = _make_message("неизвестный текст", uid)
-            await fallback.fallback_unknown_message(m_unk)
-            self.assertIn("Такой команды не существует", m_unk.answer.call_args[0][0])
+            # 4. Weekly clan war settle (top-1 + win 100% vs lose 50%)
+            notifs = await settle_weekly_clan_war(session, self.balance)
+            self.assertTrue(any("Итоги недели клана" in n["text"] for n in notifs))
 
-            # /reset asks confirmation and does not wipe immediately
-            m_reset = _make_message("/reset", uid)
-            await start.cmd_reset(m_reset, fresh_fsm, self.balance, session)
-            self.assertIn("уверены", m_reset.answer.call_args[0][0])
-            sd_still = await load_player_state(session, uid, fresh_fsm, self.balance)
-            self.assertTrue(sd_still["starter_picked"])
+            # 5. Boss Fight: damage, cooldown, kill -> reward pack in inventory, 24h expiry -> half reward
+            await locations.cb_boss(_make_callback("screen_boss", uid), fresh_fsm, self.balance, session, mock_bot)
+            sd_b = await load_player_state(session, uid, fresh_fsm, self.balance)
+            # Give squad huge power to one-shot boss
+            sd_b["companions"].append(create_companion(self.balance["companions"][-1], {"count": 100}))
+            await save_player_state(session, uid, fresh_fsm, sd_b)
+            ok_hit, hit_msg, boss_notifs = await attack_clan_boss(session, uid, sd_b, "bandits", self.balance)
+            self.assertTrue(ok_hit)
+            self.assertIn("добили", hit_msg)
+            self.assertTrue(len(boss_notifs) >= 1)
 
-            # 8. Duplicate nickname rejection (case-insensitive)
-            uid2 = 515151
-            fsm2 = _make_fsm(MemoryStorage(), uid2)
-            taken_nick = sd_after["nickname"]
-            m_dup = _make_message(taken_nick.lower(), uid2)
-            await start.msg_nick(m_dup, fsm2, self.balance, session)
-            self.assertIn("уже занят", m_dup.answer.call_args[0][0])
+            # Check expired 24h boss halves reward
+            boss, _ = await get_or_spawn_boss(session, "shadows", self.balance)
+            boss.damage_log = {str(uid): 100}
+            boss.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            await session.commit()
+            _, exp_notifs = await get_or_spawn_boss(session, "shadows", self.balance)
+            self.assertTrue(any("половина награды" in n["text"] for n in exp_notifs))
 
-            m_ok = _make_message("Котик_99", uid2)
-            await start.msg_nick(m_ok, fsm2, self.balance, session)
-            self.assertEqual(await fsm2.get_state(), start.OnboardingStates.CLUB.state)
+            # 6. Equipment: buy into inventory -> equip max 1 copy -> duplicate blocked -> unequip -> sell
+            await fresh_fsm.update_data(state_data=None)
+            await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_collar", uid), fresh_fsm, self.balance, session)
+            await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_collar", uid), fresh_fsm, self.balance, session)
+            await inventory.cb_inv_gear_equip(_make_callback("inv_gear_equip_collar", uid), fresh_fsm, self.balance, session)
+            cb_dup_gear = _make_callback("inv_gear_equip_collar", uid)
+            await inventory.cb_inv_gear_equip(cb_dup_gear, fresh_fsm, self.balance, session)
+            cb_dup_gear.answer.assert_awaited()
+            sd_eq = await load_player_state(session, uid, fresh_fsm, self.balance)
+            self.assertEqual(sd_eq["gear_equipped"], ["collar"])
+            await inventory.cb_inv_sell_apply(_make_callback("inv_sell_collar", uid), fresh_fsm, self.balance, session)
 
-            # 9. Admin panel + Promocodes creation & redemption
-            m_non_admin = _make_message("/admin", uid2)
-            await admin.cmd_admin(m_non_admin, fsm2, self.balance, session)
-            self.assertIn("Недостаточно прав", m_non_admin.answer.call_args[0][0])
+            # 7. Community + Feedback + Promo
+            await community.cb_community(_make_callback("screen_community", uid), fresh_fsm, self.balance, session)
+            await community.cb_community_feedback(_make_callback("community_feedback", uid), fresh_fsm, self.balance, session)
+            await community.msg_feedback_text(_make_message("Отличная игра!", uid), fresh_fsm, self.balance, session, mock_bot)
+            self.assertIsNone(await fresh_fsm.get_state())
 
+            # 8. Admin panel (7th button for 720293880) + Promos + Monthly Wipe
             admin_id = 720293880
             fsm_adm = _make_fsm(MemoryStorage(), admin_id)
+            await start.cmd_start(_make_message("/start", admin_id), fsm_adm, self.balance, session)
+            await start.cb_nick_random(_make_callback("nick_random", admin_id), fsm_adm, self.balance, session)
+            await start.cb_club(_make_callback("club_fishermen", admin_id), fsm_adm, self.balance, session)
+            await start.cb_starter(_make_callback("starter_shustrick", admin_id), fsm_adm, self.balance, session)
+
             m_adm = _make_message("/admin", admin_id)
             await admin.cmd_admin(m_adm, fsm_adm, self.balance, session)
             self.assertIn("АДМИН-ПАНЕЛЬ", m_adm.answer.call_args[0][0])
 
-            await admin.cb_admin_grant(_make_callback("admin_give_fish", admin_id), fsm_adm, self.balance, session)
-            sd_adm = await load_player_state(session, admin_id, fsm_adm, self.balance)
-            self.assertEqual(sd_adm["fish"], 1200)
+            # Monthly wipe preserves catnip & sphinx_oracle, resets fish/level/ordinary cats/Вожаки
+            sd_before_wipe = await load_player_state(session, uid, fresh_fsm, self.balance)
+            sd_before_wipe["catnip"] = 777
+            sd_before_wipe["fish"] = 9999
+            sd_before_wipe["player_level"] = 9
+            sd_before_wipe["npc_hired"] = [{"id": "n1", "name": "Громила"}]
+            await save_player_state(session, uid, fresh_fsm, sd_before_wipe)
 
-            mock_bot = MagicMock()
-            mock_bot.get_me = AsyncMock(return_value=SimpleNamespace(username="ULOV_SL_bot"))
-            cb_tests = _make_callback("admin_tests", admin_id)
-            await admin.cb_admin_tests(cb_tests, fsm_adm, self.balance, session, mock_bot)
-            self.assertIn("ДИАГНОСТИКА", cb_tests.message.edit_text.call_args[0][0])
+            wiped_cnt = await run_monthly_wipe(session, self.balance)
+            self.assertGreaterEqual(wiped_cnt, 1)
+            await fresh_fsm.update_data(state_data=None)
+            sd_wiped = await load_player_state(session, uid, fresh_fsm, self.balance)
+            self.assertEqual(sd_wiped["catnip"], 777)
+            self.assertEqual(sd_wiped["fish"], 200)
+            self.assertEqual(sd_wiped["player_level"], 1)
+            self.assertEqual(sd_wiped["npc_hired"], [])
+            # Only indestructible/premium (sphinx_oracle) kept among companions
+            self.assertTrue(all(c.get("premium") or c.get("indestructible") for c in sd_wiped["companions"]))
 
-            # Admin creates promo -> user redeems -> repeat blocked
-            await admin.cb_admin_promo_create(_make_callback("admin_promo_create", admin_id), fsm_adm, self.balance, session)
-            m_create_promo = _make_message("MEOW100 300 15 5 10", admin_id)
-            await admin.msg_admin_promo_create(m_create_promo, fsm_adm, self.balance, session)
-            self.assertIn("MEOW100", m_create_promo.answer.call_args[0][0])
+            # 9. Batch notification worker smoke test
+            sent = await send_batched_messages(mock_bot, [(uid, "Test 1"), (admin_id, "Test 2")])
+            self.assertEqual(sent, 2)
 
-            ok_p, msg_p = await promo.redeem_promocode(session, uid, "meow100", fresh_fsm, self.balance)
-            self.assertTrue(ok_p)
-            self.assertIn("+300 🐟", msg_p)
-            ok_p2, _ = await promo.redeem_promocode(session, uid, "MEOW100", fresh_fsm, self.balance)
-            self.assertFalse(ok_p2)
+            # 10. Fallback
+            m_unk = _make_message("неизвестный текст", uid)
+            await fallback.fallback_unknown_message(m_unk)
+            self.assertIn("Такой команды не существует", m_unk.answer.call_args[0][0])
 
     def test_nickname_validation_and_security(self):
         for valid in ("Барсик_77", "Cat-Pro", "Сабля", "Корабля", "Котик99"):

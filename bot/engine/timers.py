@@ -89,6 +89,48 @@ def get_effective_stats(cat: dict, balance: dict) -> dict:
     return {"str": str_v, "agi": agi, "end": end, "lck": lck, "ins": ins}
 
 
+def calc_gear_bonuses(state: dict, balance: dict) -> dict:
+    """Sum stat bonuses from equipped gear (1 copy per item_id max)."""
+    equipped = state.get("gear_equipped") or []
+    if isinstance(equipped, dict):
+        equipped_ids = list(equipped.values())
+    else:
+        equipped_ids = list(dict.fromkeys(equipped))
+    gear_map = {g["id"]: g for g in balance.get("gear", [])}
+    totals = {"str": 0, "agi": 0, "end": 0, "lck": 0, "ins": 0}
+    for gid in equipped_ids:
+        g = gear_map.get(gid)
+        if not g:
+            continue
+        totals["str"] += g.get("bonus_str", 0)
+        totals["agi"] += g.get("bonus_agi", 0)
+        totals["end"] += g.get("bonus_end", 0)
+        totals["lck"] += g.get("bonus_lck", 0)
+        totals["ins"] += g.get("bonus_ins", 0)
+    return totals
+
+
+def calc_squad_power(state: dict, balance: dict) -> int:
+    team = []
+    if state.get("owner_cat"):
+        team.append(state["owner_cat"])
+    for c in state.get("companions", []):
+        if c.get("alive") and c.get("hp", 100) > 0:
+            team.append(c)
+    p = 0.0
+    for c in team:
+        st = get_effective_stats(c, balance)
+        p += st["str"] + st["agi"] + st["end"] + st["lck"] + st["ins"]
+    gb = calc_gear_bonuses(state, balance)
+    p += gb["str"] + gb["agi"] + gb["end"] + gb["lck"] + gb["ins"]
+    club = state.get("club")
+    if club and club.get("bonus_type") == "str":
+        p *= 1 + club.get("bonus_value", 0) / 100
+    for n in state.get("npc_hired", []):
+        p += n.get("bonus_str", 0)
+    return int(p)
+
+
 def calc_energy_cap(state: dict, balance: dict) -> int:
     cap = balance.get("energy", {}).get("cap", 100)
     for n in state.get("npc_hired", []):

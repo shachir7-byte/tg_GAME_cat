@@ -1,4 +1,5 @@
 import math
+import time
 from aiogram import Router, F
 from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
@@ -115,4 +116,73 @@ async def _apply_shop_buy(callback: CallbackQuery, state: FSMContext, balance: d
             [InlineKeyboardButton(text="🛍 Купить ещё", callback_data=f"shop_pick_{item_id}")],
             [InlineKeyboardButton(text="◀️ В лавку", callback_data="screen_shop")],
         ]),
+    )
+
+
+@router.callback_query(F.data == "shop_gear_list")
+async def cb_shop_gear_list(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    lines = [
+        "🛡 <b>МАГАЗИН ЭКИПИРОВКИ</b>",
+        f"{_wallet(sd)}",
+        "<i>Покупается в Инвентарь. На отряд можно надеть по 1 копии каждого предмета!</i>",
+        "",
+    ]
+    buttons = []
+    for g in balance.get("gear", []):
+        b = []
+        if g.get("bonus_str"): b.append(f"+{g['bonus_str']} СИЛ")
+        if g.get("bonus_lck"): b.append(f"+{g['bonus_lck']} УДЧ")
+        if g.get("bonus_agi"): b.append(f"+{g['bonus_agi']} ЛОВ")
+        if g.get("bonus_end"): b.append(f"+{g['bonus_end']} ВЫН")
+        if g.get("bonus_ins"): b.append(f"+{g['bonus_ins']} ИНТ")
+        mark = "✅" if sd.get("fish", 0) >= g.get("cost_fish", 0) else "❌"
+        lines.append(f"{g['image']} <b>{esc(g['name'])}</b> — {g['cost_fish']} 🐟 ({', '.join(b)})")
+        buttons.append([InlineKeyboardButton(
+            text=f"{mark} {g['image']} {g['name']} ({g['cost_fish']} 🐟)",
+            callback_data=f"shop_gear_buy_{g['id']}",
+        )])
+    buttons.append([InlineKeyboardButton(text="◀️ В лавку", callback_data="screen_shop")])
+    await send_screen(callback, "\n".join(lines), keyboard=build_keyboard(buttons))
+
+
+@router.callback_query(F.data.startswith("shop_gear_buy_"))
+async def cb_shop_gear_buy(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    gid = callback.data.split("_", 3)[3]
+    g = next((x for x in balance.get("gear", []) if x["id"] == gid), None)
+    if not g:
+        await callback.answer("Предмет не найден")
+        return
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    cost = int(g.get("cost_fish", 0))
+    if sd.get("fish", 0) < cost:
+        await callback.answer(f"Недостаточно 🐟! Нужно {cost}.", show_alert=True)
+        return
+    sd["fish"] -= cost
+    sd.setdefault("inventory", []).append({
+        "id": f"gear_{gid}_{int(time.time() * 1000)}",
+        "item_id": gid,
+        "name": g["name"],
+        "image": g["image"],
+        "type": "gear",
+        "amount": 1,
+    })
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await send_screen(
+        callback,
+        f"✅ Куплено в 🎒 Инвентарь: {g['image']} <b>{esc(g['name'])}</b>!\n\n{_wallet(sd)}",
+        keyboard=build_keyboard([
+            [InlineKeyboardButton(text="🛡 Надеть в Инвентаре", callback_data="inv_gear_menu")],
+            [InlineKeyboardButton(text="◀️ К экипировке", callback_data="shop_gear_list")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "shop_market_soon")
+async def cb_shop_market_soon(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    await send_screen(
+        callback,
+        "🏛 <b>ТОРГОВАЯ ПЛОЩАДКА ИГРОКОВ</b>\n\n"
+        "Раздел зарезервирован для будущей P2P-торговли предметами и редкими котами между игроками за 🐟 и 🌿.",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ В лавку", callback_data="screen_shop")]], show_nav=False),
     )

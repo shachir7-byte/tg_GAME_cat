@@ -91,26 +91,29 @@ async def cb_companions(callback: CallbackQuery, state: FSMContext, balance: dic
         key=lambda c: _cat_power(c, balance),
         reverse=True,
     )
-    lines = ["🐱 <b>ОТРЯД БОЕВЫХ КОТОВ</b>", _wallet_line(sd), ""]
+    lines = ["🐱 <b>ОТРЯД КОТОВ</b>", _wallet_line(sd), "━━━━━━━━━━━━━━"]
     if o:
         lines.append(
-            f"{o.get('image', '🐱')} <b>{esc(o.get('name', ''))}</b> — 👑 Хозяин • {_cat_status_badge(o)}\n"
-            f"   ❤️ {int(o.get('hp', 0))}/{o.get('max_hp', 0)} | 💪 Сила: {_cat_power(o, balance)}"
+            f"{o.get('image', '🐈')} <b>{esc(o.get('name', ''))}</b> — 👑 Хозяин\n"
+            f"<code>❤️ {int(o.get('hp', 0)):>3}/{o.get('max_hp', 0):<3} | 💪 {_cat_power(o, balance):<4}</code> • {_cat_status_badge(o)}"
         )
     for c in cs:
         cnt = max(1, int(c.get("count", 1)))
         lines.append(
-            f"{c.get('image', '🐱')} <b>{esc(c.get('name', ''))}</b> ×{cnt} • {_cat_status_badge(c)}\n"
-            f"   ❤️ {int(c.get('hp', 0))}/{c.get('max_hp', 0)} | 💪 Сила: {_cat_power(c, balance)}"
+            f"{c.get('image', '🐱')} <b>{esc(c.get('name', ''))}</b> ×{cnt}\n"
+            f"<code>❤️ {int(c.get('hp', 0)):>3}/{c.get('max_hp', 0):<3} | 💪 {_cat_power(c, balance):<4}</code> • {_cat_status_badge(c)}"
         )
-    lines.append("\n<i>💡 Дубликаты (×N) суммируют силу. Дорогие коты (от 1000 🐟 или 🌿) не сгорают при вайпе!</i>")
+    lines.append("━━━━━━━━━━━━━━")
+    lines.append(f"👑 Активных вожаков: <b>{len(sd.get('npc_hired', []))}</b>")
+    lines.append("<i>💡 Дубликаты (×N) умножают силу. Дорогие (от 1000 🐟 / 🌿) не сгорают при вайпе.</i>")
     await save_player_state(db_session, callback.from_user.id, state, sd)
     await send_screen(callback, "\n".join(lines), keyboard=build_keyboard([
         [InlineKeyboardButton(text="🛒 Нанять котов", callback_data="screen_buy_companion")],
         [InlineKeyboardButton(text="💊 Лечение (хил)", callback_data="screen_heal")],
-        [InlineKeyboardButton(text="🎒 Экипировка", callback_data="screen_gear")],
+        [InlineKeyboardButton(text="👑 Вожаки", callback_data="screen_npc")],
+        [InlineKeyboardButton(text="🛡 Экипировка", callback_data="inv_gear_menu")],
         [InlineKeyboardButton(text="◀️ Назад", callback_data="menu")],
-    ]))
+    ], cols=2))
 
 
 @router.callback_query(F.data == "screen_buy_companion")

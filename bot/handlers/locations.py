@@ -1,10 +1,21 @@
-from aiogram import Router, F
+from datetime import datetime, timezone
+from aiogram import Router, F, Bot
 from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
+from sqlalchemy import select
 
+from bot.db.models import ClanMemberContribution
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.engine.persistence import load_player_state, save_player_state
-from bot.handlers.base import send_screen
+from bot.engine.clans import (
+    ensure_clan_state,
+    toggle_clan_location,
+    fortify_clan_location,
+    start_clan_raid,
+    get_or_spawn_boss,
+    attack_clan_boss,
+)
+from bot.handlers.base import send_screen, esc
 
 router = Router()
 
@@ -13,13 +24,236 @@ router = Router()
 async def cb_locations(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
     await save_player_state(db_session, callback.from_user.id, state, sd)
-    avail = [l for l in balance.get("locations", []) if sd.get("player_level", 1) >= l.get("min_level", 1)]
-    text = f"Выберите локацию для вылазки (⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}):\n\n"
-    for l in avail:
-        text += f"{l.get('name')} — ур.{l.get('min_level')} {'⚠️' * l.get('danger', 0)}{' (вайп)' if l.get('wipe') else ''} ⚡{l.get('energy_cost')} ⏱{l.get('time_min')}мин\n"
-    buttons = [
-        [InlineKeyboardButton(text=f"{l.get('name')} (⚡{l.get('energy_cost')})", callback_data=f"raid_confirm_{l.get('id')}")]
-        for l in avail
+    lvl = sd.get("player_level", 1)
+    lines = [
+        f"📍 <b>ЛОКАЦИИ КОТОГРАДА</b> (Ур. {lvl} | ⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)})",
+        "",
     ]
+    buttons = [
+        [InlineKeyboardButton(text="🏴 Локации группировок", callback_data="screen_clan_locs")],
+        [InlineKeyboardButton(text="🐉 Босс-файты", callback_data="screen_boss")],
+    ]
+    for l in balance.get("locations", []):
+        req = l.get("min_level", 1)
+        unlocked = lvl >= req
+        lock_icon = "🔓" if unlocked else f"🔒 Ур.{req}"
+        wipe_tag = " ☠️вайп" if l.get("wipe") else ""
+        feats = ", ".join(l.get("features", []))
+        lines.append(
+            f"{lock_icon} <b>{esc(l.get('name'))}</b> — {'⚠️' * l.get('danger', 0)}{wipe_tag} | ⚡{l.get('energy_cost')}\n"
+            f"   <i>({esc(feats)})</i>"
+        )
+        if unlocked:
+            buttons.append([InlineKeyboardButton(
+                text=f"{l.get('name')} (⚡{l.get('energy_cost')})",
+                callback_data=f"raid_confirm_{l.get('id')}",
+            )])
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="menu")])
-    await send_screen(callback, text, keyboard=build_keyboard(buttons))
+    await send_screen(callback, "\n".join(lines), keyboard=build_keyboard(buttons))
+
+
+@router.callback_query(F.data == "screen_clan_locs")
+async def cb_clan_locs(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    club = sd.get("club") or {}
+    clan_id = club.get("id")
+    if not clan_id:
+        await send_screen(callback, "Сначала выберите клан в /start.", keyboard=build_keyboard([
+            [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_locations")]
+        ]))
+        return
+    clan = await ensure_clan_state(db_session, clan_id, balance)
+    selected = set(clan.selected_locations or [])
+    is_leader = clan.leader_id == callback.from_user.id
+
+    c_id = f"{clan_id}:{callback.from_user.id}"
+    c_res = await db_session.execute(select(ClanMemberContribution).where(ClanMemberContribution.id == c_id))
+    contrib = c_res.scalar_one_or_none()
+    my_score = contrib.score if contrib else 0
+
+    lines = [
+        f"🏴 <b>ЛОКАЦИИ ГРУППИРОВКИ: {esc(club.get('name', clan_id))}</b>",
+        f"👑 Глава: <code>{clan.leader_id or '—'}</code>{' (Вы)' if is_leader else ''}",
+        f"⭐ Очки клана: <b>{clan.weekly_score}</b> | Ваш вклад: <b>{my_score}</b> | 🧶 Скрап: <b>{sd.get('scrap', 0)}</b>",
+        "",
+        "<i>Отправка возможна только в подсвеченные ✅ цели вашего клана (длительность: 1 ч):</i>",
+    ]
+    buttons = []
+    if is_leader:
+        buttons.append([InlineKeyboardButton(text="👑 Выбрать цели клана (Глава)", callback_data="clan_leader_pick")])
+
+    for l in balance.get("clan_locations", []):
+        is_sel = l["id"] in selected
+        fort = int((clan.fortifications or {}).get(l["id"], 0))
+        mark = "✅" if is_sel else "🔒"
+        fort_tag = f" [🛡{fort}]" if fort else ""
+        lines.append(f"{mark} <b>{esc(l['name'])}</b>{fort_tag} — <i>{esc(l['desc'])}</i>")
+        buttons.append([InlineKeyboardButton(
+            text=f"{mark} {l['name']}{fort_tag}",
+            callback_data=f"clan_loc_{l['id']}",
+        )])
+
+    buttons.append([InlineKeyboardButton(text="◀️ К локациям", callback_data="screen_locations")])
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await send_screen(callback, "\n".join(lines), keyboard=build_keyboard(buttons))
+
+
+@router.callback_query(F.data == "clan_leader_pick")
+async def cb_clan_leader_pick(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    clan_id = (sd.get("club") or {}).get("id")
+    if not clan_id:
+        return
+    clan = await ensure_clan_state(db_session, clan_id, balance)
+    if clan.leader_id != callback.from_user.id:
+        await callback.answer("Только глава клана может менять цели.", show_alert=True)
+        return
+    selected = set(clan.selected_locations or [])
+    buttons = [
+        [InlineKeyboardButton(
+            text=f"{'✅' if l['id'] in selected else '⬜'} {l['name']}",
+            callback_data=f"clan_toggle_{l['id']}",
+        )]
+        for l in balance.get("clan_locations", [])
+    ]
+    buttons.append([InlineKeyboardButton(text="◀️ Готово", callback_data="screen_clan_locs")])
+    await send_screen(
+        callback,
+        f"👑 <b>Выбор целей клана</b> (выбрано {len(selected)}/3):\nНажимайте, чтобы выбрать или снять локацию:",
+        keyboard=build_keyboard(buttons),
+    )
+
+
+@router.callback_query(F.data.startswith("clan_toggle_"))
+async def cb_clan_toggle(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    loc_id = callback.data.split("_", 2)[2]
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    clan_id = (sd.get("club") or {}).get("id")
+    ok, msg = await toggle_clan_location(db_session, clan_id, callback.from_user.id, loc_id, balance)
+    await callback.answer(msg, show_alert=not ok)
+    await cb_clan_leader_pick(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data.startswith("clan_loc_"))
+async def cb_clan_loc_detail(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    loc_id = callback.data.split("_", 2)[2]
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    clan_id = (sd.get("club") or {}).get("id")
+    clan = await ensure_clan_state(db_session, clan_id, balance)
+    if loc_id not in (clan.selected_locations or []):
+        await callback.answer("⛔ Эта локация не выбрана вашим кланом!", show_alert=True)
+        return
+    loc = next((l for l in balance.get("clan_locations", []) if l["id"] == loc_id), None)
+    if not loc:
+        return
+    fort = int((clan.fortifications or {}).get(loc_id, 0))
+    def_pct = min(25, fort // 10)
+    text = (
+        f"🏴 <b>{esc(loc['name'])}</b>\n"
+        f"<i>{esc(loc['desc'])}</i>\n\n"
+        f"🛡 Укрепление скрапом: <b>{fort}</b> (-{def_pct}% к шансу потерь)\n"
+        f"🧶 Ваш скрап: <b>{sd.get('scrap', 0)}</b>\n\n"
+        "Отправить отряд на 1 час или укрепить точку:"
+    )
+    await send_screen(callback, text, keyboard=build_keyboard([
+        [InlineKeyboardButton(text="⚔️ Отправить 25%", callback_data=f"clan_send_{loc_id}:25")],
+        [InlineKeyboardButton(text="⚔️ Отправить 50%", callback_data=f"clan_send_{loc_id}:50")],
+        [InlineKeyboardButton(text="⚔️ Отправить 100%", callback_data=f"clan_send_{loc_id}:100")],
+        [InlineKeyboardButton(text="🧶 Укрепить +10", callback_data=f"clan_fortify_{loc_id}:10")],
+        [InlineKeyboardButton(text="🧶 Укрепить +50", callback_data=f"clan_fortify_{loc_id}:50")],
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_clan_locs")],
+    ], cols=2))
+
+
+@router.callback_query(F.data.startswith("clan_send_"))
+async def cb_clan_send(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    payload = callback.data.split("_", 2)[2]
+    loc_id, pct_s = payload.split(":", 1)
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    clan_id = (sd.get("club") or {}).get("id")
+    ok, msg = await start_clan_raid(db_session, callback.from_user.id, sd, clan_id, loc_id, int(pct_s), balance)
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await send_screen(callback, ("✅ " if ok else "❌ ") + esc(msg), keyboard=build_keyboard([
+        [InlineKeyboardButton(text="◀️ К локациям клана", callback_data="screen_clan_locs")]
+    ]))
+
+
+@router.callback_query(F.data.startswith("clan_fortify_"))
+async def cb_clan_fortify(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    payload = callback.data.split("_", 2)[2]
+    loc_id, amt_s = payload.split(":", 1)
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    clan_id = (sd.get("club") or {}).get("id")
+    ok, msg = await fortify_clan_location(db_session, sd, clan_id, loc_id, int(amt_s), balance)
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await callback.answer(msg, show_alert=not ok)
+    await cb_clan_loc_detail(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data == "screen_boss")
+async def cb_boss(callback: CallbackQuery, state: FSMContext, balance: dict, db_session, bot: Bot):
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    club = sd.get("club") or {}
+    clan_id = club.get("id")
+    if not clan_id:
+        await send_screen(callback, "Сначала выберите клан в /start.", keyboard=build_keyboard([
+            [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_locations")]
+        ]))
+        return
+    boss, notifs = await get_or_spawn_boss(db_session, clan_id, balance)
+    for n in notifs:
+        try:
+            await bot.send_message(n["user_id"], n["text"])
+        except Exception:
+            pass
+
+    cfg = balance.get("bosses", [])[min(boss.boss_level - 1, len(balance.get("bosses", [])) - 1)]
+    now = datetime.now(timezone.utc)
+    exp = boss.expires_at if boss.expires_at and boss.expires_at.tzinfo else (boss.expires_at.replace(tzinfo=timezone.utc) if boss.expires_at else now)
+    rem_h = max(0, int((exp - now).total_seconds() // 3600))
+    my_dmg = (boss.damage_log or {}).get(str(callback.from_user.id), 0)
+
+    cd_line = "🟢 Удар готов!"
+    last_s = (boss.last_hit_at or {}).get(str(callback.from_user.id))
+    if last_s:
+        last_dt = datetime.fromisoformat(last_s)
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        elapsed = (now - last_dt).total_seconds()
+        if elapsed < 5 * 3600:
+            rem_m = int((5 * 3600 - elapsed) // 60)
+            cd_line = f"⏳ КД удара: {rem_m // 60} ч {rem_m % 60} мин"
+
+    text = (
+        f"🐉 <b>КЛАНОВЫЙ БОСС: {esc(cfg['name'])}</b>\n"
+        f"🏛 Клан: {esc(club.get('name', clan_id))}\n\n"
+        f"❤️ HP: <b>{boss.hp} / {boss.max_hp}</b>\n"
+        f"⏱ До ухода босса: ~{rem_h} ч\n"
+        f"⚔️ Ваш урон по боссу: <b>{my_dmg}</b>\n"
+        f"{cd_line}\n\n"
+        f"🎁 Награда за победу: <b>{cfg['reward_fish']} 🐟 | {cfg['reward_catnip']} 🌿 | {cfg['cat_count']} котов</b>\n"
+        "<i>(Если не успеть за 24ч — награда делится наполовину и уходит в Инвентарь)</i>"
+    )
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await send_screen(callback, text, keyboard=build_keyboard([
+        [InlineKeyboardButton(text="⚔️ Ударить босса", callback_data="boss_attack")],
+        [InlineKeyboardButton(text="🔄 Обновить", callback_data="screen_boss")],
+        [InlineKeyboardButton(text="◀️ К локациям", callback_data="screen_locations")],
+    ]))
+
+
+@router.callback_query(F.data == "boss_attack")
+async def cb_boss_attack(callback: CallbackQuery, state: FSMContext, balance: dict, db_session, bot: Bot):
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    clan_id = (sd.get("club") or {}).get("id")
+    ok, msg, notifs = await attack_clan_boss(db_session, callback.from_user.id, sd, clan_id, balance)
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    for n in notifs:
+        try:
+            await bot.send_message(n["user_id"], n["text"])
+        except Exception:
+            pass
+    await send_screen(callback, msg, keyboard=build_keyboard([
+        [InlineKeyboardButton(text="🐉 К боссу", callback_data="screen_boss")],
+        [InlineKeyboardButton(text="🎒 Инвентарь", callback_data="screen_inventory")],
+    ]))

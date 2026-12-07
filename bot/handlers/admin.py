@@ -8,7 +8,8 @@ from aiogram.types import Message, CallbackQuery
 from sqlalchemy import select, func, text
 
 from bot.config import ADMIN_IDS, PROXY_URL
-from bot.db.models import Player, Promocode
+from bot.db.models import Player, Promocode, ClanRaidJob
+from bot.engine.clans import settle_weekly_clan_war, run_monthly_wipe, resolve_clan_raid_job
 from bot.engine.economy import heal_cat, buy_shop_item
 from bot.engine.nicknames import validate_nickname, is_nickname_taken, load_nickname_rules
 from bot.engine.persistence import load_player_state, save_player_state
@@ -45,6 +46,9 @@ def _admin_keyboard():
         [InlineKeyboardButton(text="🔍 Тест никнейма", callback_data="admin_check_nick")],
         [InlineKeyboardButton(text="🎟 Промокоды", callback_data="admin_promos")],
         [InlineKeyboardButton(text="🐾 Ивент «Дождь» ×2", callback_data="admin_rain_now")],
+        [InlineKeyboardButton(text="🏁 Итоги кланов (тест)", callback_data="admin_settle_clans")],
+        [InlineKeyboardButton(text="⚡ Завершить клан-рейды", callback_data="admin_finish_craids")],
+        [InlineKeyboardButton(text="☢️ Месячный вайп", callback_data="admin_monthly_wipe")],
         [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🏠 В меню", callback_data="menu")],
     ], cols=2, show_nav=False)
@@ -288,7 +292,7 @@ async def cb_admin_rain_now(callback: CallbackQuery, state: FSMContext, balance:
     if not is_admin(callback.from_user.id):
         await _deny(callback)
         return
-    from bot.main import trigger_rain_event
+    from bot.engine.worker import trigger_rain_event
     await trigger_rain_event(bot, balance)
     await send_screen(
         callback,
@@ -439,4 +443,74 @@ async def msg_admin_promo_create(message: Message, state: FSMContext, balance: d
         message,
         f"✅ Промокод <code>{esc(code)}</code> сохранён: +{fish}🐟 +{catnip}🌿 +{whiskers}✂️ (лимит {limit})",
         keyboard=build_keyboard([[InlineKeyboardButton(text="🎟 К промокодам", callback_data="admin_promos")]], show_nav=False),
+    )
+
+
+@router.callback_query(F.data == "admin_settle_clans")
+async def cb_admin_settle_clans(callback: CallbackQuery, state: FSMContext, balance: dict, db_session, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    notifs = await settle_weekly_clan_war(db_session, balance)
+    for n in notifs:
+        try:
+            await bot.send_message(n["user_id"], n["text"])
+        except Exception:
+            pass
+    await send_screen(
+        callback,
+        f"🏁 Итоги клановой недели подведены! Разослано наград: <b>{len(notifs)}</b>.",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ В админку", callback_data="admin_panel")]], show_nav=False),
+    )
+
+
+@router.callback_query(F.data == "admin_finish_craids")
+async def cb_admin_finish_craids(callback: CallbackQuery, state: FSMContext, balance: dict, db_session, bot: Bot):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    res = await db_session.execute(select(ClanRaidJob).where(ClanRaidJob.status == "active"))
+    jobs = res.scalars().all()
+    for j in jobs:
+        out = await resolve_clan_raid_job(db_session, j, balance)
+        try:
+            await bot.send_message(out["user_id"], out["text"])
+        except Exception:
+            pass
+    await db_session.commit()
+    await send_screen(
+        callback,
+        f"⚡ Завершено активных клановых вылазок: <b>{len(jobs)}</b>.",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ В админку", callback_data="admin_panel")]], show_nav=False),
+    )
+
+
+@router.callback_query(F.data == "admin_monthly_wipe")
+async def cb_admin_monthly_wipe(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    await send_screen(
+        callback,
+        "☢️ <b>Подтвердить месячный вайп?</b>\n"
+        "Обнулятся 🐟 рыба, 🧶 скрап, уровень, вожаки и обычные коты.\n"
+        "Сохранятся 🌿 мята, ✂️ усы, ники, кланы и премиум/несгораемые коты.",
+        keyboard=build_keyboard([
+            [InlineKeyboardButton(text="☢️ Да, выполнить вайп", callback_data="admin_wipe_confirm")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="admin_panel")],
+        ], cols=2, show_nav=False),
+    )
+
+
+@router.callback_query(F.data == "admin_wipe_confirm")
+async def cb_admin_wipe_confirm(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    cnt = await run_monthly_wipe(db_session, balance)
+    await state.set_state(None)
+    await send_screen(
+        callback,
+        f"☢️ Месячный вайп выполнен для <b>{cnt}</b> игроков.",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ В админку", callback_data="admin_panel")]], show_nav=False),
     )

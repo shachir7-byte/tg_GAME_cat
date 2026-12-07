@@ -1,9 +1,7 @@
 import asyncio
-import copy
 import logging
 from logging.handlers import RotatingFileHandler
 import os
-import time
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot, Dispatcher
@@ -11,15 +9,17 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.enums import ParseMode
-from aiogram.types import TelegramObject
+from aiogram.types import TelegramObject, CallbackQuery
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from sqlalchemy import select
 
 from bot.config import BOT_TOKEN, PROXY_URL
-from bot.db.models import Player
 from bot.db.session import AsyncSessionLocal, init_db
 from bot.engine.state import load_balance
-from bot.handlers import admin, start, menu, locations, raid, companions, shop, npc, inventory, profile, shop_buy, promo, fallback
+from bot.engine.worker import trigger_rain_event, trigger_evening_lure, worker_tick
+from bot.handlers import (
+    admin, start, menu, locations, raid, companions,
+    shop, npc, inventory, profile, shop_buy, promo, community, fallback,
+)
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALANCE_PATH = os.path.join(ROOT_DIR, "data", "balance.json")
@@ -49,6 +49,18 @@ class ContextMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event: TelegramObject, data: dict):
         data["balance"] = self.balance
+        # Сбрасываем зависшие текстовые FSM-состояния при нажатии любых навигационных кнопок
+        if isinstance(event, CallbackQuery) and event.data:
+            nav_prefixes = (
+                "menu", "screen_", "admin_", "raid_", "shop_",
+                "inv_", "clan_", "boss_", "buy_companion_", "heal_",
+            )
+            fsm = data.get("state")
+            if fsm and event.data.startswith(nav_prefixes):
+                cur = await fsm.get_state()
+                if cur and not cur.startswith("OnboardingStates:"):
+                    await fsm.set_state(None)
+
         async with AsyncSessionLocal() as session:
             data["db_session"] = session
             return await handler(event, data)
@@ -61,45 +73,28 @@ def msk_tz():
     return ZoneInfo("Europe/Moscow")
 
 
-async def trigger_rain_event(bot: Bot, balance: dict):
-    ev_cfg = balance.get("global_event", {})
-    if not ev_cfg:
-        return
-    now_ms = int(time.time() * 1000)
-    dur_ms = ev_cfg.get("duration_min", 60) * 60 * 1000
-    ev_payload = {
-        "id": ev_cfg.get("id", "rain_with_tails"),
-        "name": ev_cfg.get("name", "Дождь с хвостами"),
-        "started_at": now_ms,
-        "expires_at": now_ms + dur_ms,
-    }
-    async with AsyncSessionLocal() as session:
-        res = await session.execute(select(Player))
-        players = res.scalars().all()
-        for p in players:
-            if p.state_json:
-                sd = copy.deepcopy(p.state_json)
-                sd["global_event"] = dict(ev_payload)
-                p.state_json = sd
-        await session.commit()
-        for p in players:
-            try:
-                await bot.send_message(
-                    p.user_id,
-                    f"🐾 Начался «{ev_payload['name']}»! ×{ev_cfg.get('fish_multiplier', 2)} к добыче 🐟 в течение {ev_cfg.get('duration_min', 60)} мин.",
-                )
-            except Exception as e:
-                logger.warning("Не удалось отправить уведомление игроку %s: %s", p.user_id, e)
-
-
 async def on_startup(bot: Bot, balance: dict):
     await init_db()
     tz = msk_tz()
     if not scheduler.running:
-        scheduler.add_job(trigger_rain_event, "cron", hour=13, minute=0, timezone=tz, args=[bot, balance], id="rain_13", replace_existing=True)
-        scheduler.add_job(trigger_rain_event, "cron", hour=19, minute=0, timezone=tz, args=[bot, balance], id="rain_19", replace_existing=True)
+        scheduler.add_job(
+            trigger_rain_event, "cron", hour=13, minute=0, timezone=tz,
+            args=[bot, balance], id="rain_13", replace_existing=True, misfire_grace_time=300,
+        )
+        scheduler.add_job(
+            trigger_rain_event, "cron", hour=19, minute=0, timezone=tz,
+            args=[bot, balance], id="rain_19", replace_existing=True, misfire_grace_time=300,
+        )
+        scheduler.add_job(
+            trigger_evening_lure, "cron", hour=19, minute=5, timezone=tz,
+            args=[bot, balance], id="lure_19", replace_existing=True, misfire_grace_time=300,
+        )
+        scheduler.add_job(
+            worker_tick, "interval", seconds=60, max_instances=1, coalesce=True,
+            args=[bot, balance], id="worker_tick", replace_existing=True, misfire_grace_time=60,
+        )
         scheduler.start()
-    logger.info("Бот КОТОГРАД запущен. APScheduler активен.")
+    logger.info("Бот КОТОГРАД запущен. APScheduler активен (задач: %d).", len(scheduler.get_jobs()))
 
 
 def build_dispatcher(balance: dict) -> Dispatcher:
@@ -119,6 +114,7 @@ def build_dispatcher(balance: dict) -> Dispatcher:
     dp.include_router(inventory.router)
     dp.include_router(profile.router)
     dp.include_router(promo.router)
+    dp.include_router(community.router)
     dp.include_router(fallback.router)
     return dp
 

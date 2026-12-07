@@ -2,7 +2,7 @@ import random
 import time
 from typing import Dict, Any, List, Tuple
 
-from bot.engine.timers import sync_state, get_effective_stats, HOUR
+from bot.engine.timers import sync_state, get_effective_stats, calc_gear_bonuses, HOUR
 
 ROOM_TYPES = ["battle", "stash", "trap", "event", "altar", "miniboss"]
 
@@ -70,12 +70,13 @@ def _calc_team_power(team: list, state: dict, balance: dict) -> float:
     for cat in team:
         st = get_effective_stats(cat, balance)
         power += st["str"] + st["agi"] + st["end"] + st["lck"] + st["ins"]
+    gb = calc_gear_bonuses(state, balance)
+    power += gb["str"] + gb["agi"] + gb["end"] + gb["lck"] + gb["ins"]
     club = state.get("club")
     if club and club.get("bonus_type") == "str":
         power *= 1 + club.get("bonus_value", 0) / 100
     for n in state.get("npc_hired", []):
-        if not n.get("on_leave"):
-            power += n.get("bonus_str", 0)
+        power += n.get("bonus_str", 0)
     return power
 
 
@@ -88,10 +89,11 @@ def _has_dorado(state: dict, balance: dict) -> bool:
 
 
 def _is_protected_cat(cat: dict) -> bool:
-    """Дорогие коты (>= 1000 🐟 или за 🌿 мяту, а также премиум) не сгорают при вайпе, а уходят в нокаут до лечения."""
+    """Дорогие, премиум, ивентовые и несгораемые коты не сгорают при вайпе, а уходят в нокаут до лечения."""
     return bool(
         cat.get("is_owner")
         or cat.get("premium")
+        or cat.get("indestructible")
         or cat.get("cost_catnip", 0) > 0
         or cat.get("cost_fish", 0) >= 1000
     )
@@ -146,9 +148,20 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
 
     rain = state.get("global_event") and state.get("global_event", {}).get("id") == "rain_with_tails"
     fm = balance.get("global_event", {}).get("fish_multiplier", 1.0) if rain else 1.0
+    if state.get("lucky_rod_active"):
+        fm *= 2.0
+        state["lucky_rod_active"] = False
+    club = state.get("club") or {}
+    if club.get("bonus_type") == "resources":
+        fm *= 1 + club.get("bonus_value", 0) / 100
 
-    tl = sum(c.get("stats", {}).get("lck", 0) * max(1, int(c.get("count", 1))) for c in team)
-    ti = sum(c.get("stats", {}).get("ins", 0) * max(1, int(c.get("count", 1))) for c in team)
+    loot_bonus = (club.get("bonus_value", 0) / 100) if club.get("bonus_type") == "loot" else 0.0
+    for n in state.get("npc_hired", []):
+        loot_bonus += n.get("bonus_loot_pct", 0) / 100
+
+    gb = calc_gear_bonuses(state, balance)
+    tl = sum(c.get("stats", {}).get("lck", 0) * max(1, int(c.get("count", 1))) for c in team) + gb["lck"]
+    ti = sum(c.get("stats", {}).get("ins", 0) * max(1, int(c.get("count", 1))) for c in team) + gb["ins"]
     fr = 0.0
     if _has_dorado(state, balance):
         fr = next(f for f in balance.get("foods", []) if f.get("id") == "dorado").get("wipe_reduce", 0)
@@ -197,7 +210,7 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
             else:
                 log.append("Событие: пусто")
         if room.get("type") == "altar":
-            if random.random() < 0.15:
+            if random.random() < min(0.85, 0.15 + loot_bonus):
                 arts = [a for a in balance.get("artifacts", []) if a.get("type") == "artefact"]
                 art = _choice(arts)
                 loot.append({"item_id": art["id"], "name": art["name"], "image": art["image"], "type": "artefact"})

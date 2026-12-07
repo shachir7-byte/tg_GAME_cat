@@ -151,3 +151,72 @@ class PromocodeUsage(Base):
     code: Mapped[str] = mapped_column(String(50), index=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ClanState(Base):
+    __tablename__ = "clan_states"
+
+    clan_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    leader_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    selected_locations: Mapped[list] = mapped_column(JSON, default=list)
+    fortifications: Mapped[dict] = mapped_column(JSON, default=dict)
+    weekly_score: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ClanMemberContribution(Base):
+    __tablename__ = "clan_contributions"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    clan_id: Mapped[str] = mapped_column(String(50), index=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ClanBoss(Base):
+    __tablename__ = "clan_bosses"
+
+    clan_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    boss_level: Mapped[int] = mapped_column(Integer, default=1)
+    hp: Mapped[int] = mapped_column(Integer, default=3500)
+    max_hp: Mapped[int] = mapped_column(Integer, default=3500)
+    spawned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_spawn_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cooldown_reset_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    damage_log: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_hit_at: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ClanRaidJob(Base):
+    __tablename__ = "clan_raid_jobs"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    clan_id: Mapped[str] = mapped_column(String(50), index=True)
+    location_id: Mapped[str] = mapped_column(String(50))
+    sent_power: Mapped[int] = mapped_column(Integer, default=0)
+    sent_pct: Mapped[int] = mapped_column(Integer, default=50)
+    team_luck: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finishes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+
+
+class Feedback(Base):
+    __tablename__ = "feedback"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    nickname: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SystemMeta(Base):
+    __tablename__ = "system_meta"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

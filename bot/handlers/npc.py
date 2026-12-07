@@ -53,7 +53,7 @@ async def cb_npc(callback: CallbackQuery, state: FSMContext, balance: dict, db_s
     buttons = [[InlineKeyboardButton(text="➕ Выбрать вожака", callback_data="screen_hire_npc")]]
     if hired:
         buttons.append([InlineKeyboardButton(text="🔄 Убрать / сменить вожака", callback_data="screen_fire_npc")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="menu")])
+    buttons.append([InlineKeyboardButton(text="◀️ К котам", callback_data="screen_companions")])
     await save_player_state(db_session, callback.from_user.id, state, sd)
     await send_screen(callback, "\n".join(lines), keyboard=build_keyboard(buttons))
 

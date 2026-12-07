@@ -49,11 +49,22 @@ def _city_brief_guide() -> str:
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext, balance: dict, db_session):
+    cur_state = await state.get_state()
+    if cur_state and not cur_state.startswith("OnboardingStates:"):
+        await state.set_state(None)
+
     sd = await load_player_state(db_session, message.from_user.id, state, balance)
     if sd.get("starter_picked") and sd.get("owner_cat"):
         await state.set_state(None)
         from bot.handlers.menu import show_main_menu
         await show_main_menu(message, state, balance, db_session)
+        return
+
+    if sd.get("nickname") and sd.get("club") and not sd.get("starter_picked"):
+        await _show_starter(message, state, balance)
+        return
+    if sd.get("nickname") and not sd.get("club"):
+        await _show_clubs(message, state, balance)
         return
 
     await state.set_state(OnboardingStates.NICK)
