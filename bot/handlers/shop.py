@@ -16,7 +16,7 @@ async def cb_shop(callback: CallbackQuery, state: FSMContext, balance: dict, db_
     inv = get_shop_inventory(sd, balance, balance.get("shop_items", []))
     wallet = (
         f"💰 <b>Баланс:</b> 🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | "
-        f"✂️ {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | ⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}"
+        f"🩹 {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | ⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}"
     )
     text = f"🛒 <b>ЛАВКА КОТОГРАДА</b>\n{wallet}\n\n<b>Расходники:</b>\n"
     for it in inv:

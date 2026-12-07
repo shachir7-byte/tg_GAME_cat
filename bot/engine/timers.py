@@ -31,9 +31,7 @@ def sync_state(state: dict, now: int = None, balance: dict = None) -> dict:
 
     # Пассивный доход города в 🐟 (ограничен 24 ч накопления офлайн)
     if state.get("starter_picked"):
-        per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
-        if club and club.get("bonus_type") == "resources":
-            per_hour *= 1 + club.get("bonus_value", 0) / 100
+        per_hour = calc_passive_fish_per_hour(state, balance)
         dh_capped = min(24.0, dh)
         acc = state.get("passive_fish_accrued", 0.0) + dh_capped * per_hour
         whole = int(acc)
@@ -141,7 +139,21 @@ def calc_energy_cap(state: dict, balance: dict) -> int:
     return cap
 
 
+def calc_passive_fish_per_hour(state: dict, balance: dict) -> float:
+    """Base city passive + cat passive bonuses + Вожаки passive bonuses + club resources %."""
+    per_hour = float(balance.get("game", {}).get("passive_income_per_hour", 24))
+    for c in state.get("companions", []):
+        if c.get("alive") and c.get("passive_fish_per_hour"):
+            per_hour += float(c["passive_fish_per_hour"]) * max(1, int(c.get("count", 1)))
+    for n in state.get("npc_hired", []):
+        per_hour += float(n.get("bonus_passive_fish", 0))
+    club = state.get("club")
+    if club and club.get("bonus_type") == "resources":
+        per_hour *= 1 + club.get("bonus_value", 0) / 100
+    return round(per_hour, 1)
+
+
 def calc_npc_capacity(state: dict, balance: dict) -> int:
     base = 3
     extra = (state.get("player_level", 1) // 2) * balance.get("leveling", {}).get("slots_per_2_levels", 1)
-    return base + extra
+    return min(10, base + extra)

@@ -15,7 +15,7 @@ router = Router()
 def _wallet_line(sd: dict) -> str:
     return (
         f"💰 <b>Баланс:</b> 🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | "
-        f"✂️ {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)}"
+        f"🩹 {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)}"
     )
 
 
@@ -128,9 +128,11 @@ async def cb_buy_companion(callback: CallbackQuery, state: FSMContext, balance: 
         base_power = sum(c.get("stats", {}).values())
         price = _companion_price_label(c)
         mark = "✅" if _can_afford_companion(sd, c, 1) else "❌"
+        passive = c.get("passive_fish_per_hour", 0)
+        passive_tag = f" | 📈 +{passive} 🐟/ч" if passive else ""
         desc = c.get("desc", "")
         lines.append(
-            f"{c.get('image', '🐱')} <b>{esc(c.get('name', ''))}</b>{owned_tag} — <b>{price}</b> | 💪 +{base_power}\n"
+            f"{c.get('image', '🐱')} <b>{esc(c.get('name', ''))}</b>{owned_tag} — <b>{price}</b> | 💪 +{base_power}{passive_tag}\n"
             f"   <i>({esc(desc)})</i>"
         )
         buttons.append([InlineKeyboardButton(
@@ -152,10 +154,12 @@ async def cb_buy_companion_pick(callback: CallbackQuery, state: FSMContext, bala
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
     owned = _owned_count(sd, cat_id)
     base_power = sum(tpl.get("stats", {}).values())
+    passive = tpl.get("passive_fish_per_hour", 0)
+    passive_line = f" | 📈 Пассив: +{passive} 🐟/ч за шт." if passive else ""
     text = (
         f"{tpl.get('image', '🐱')} <b>{esc(tpl.get('name', ''))}</b>\n"
         f"<i>{esc(tpl.get('desc', ''))}</i>\n"
-        f"💪 Сила за 1: +{base_power} | В отряде сейчас: ×{owned}\n\n"
+        f"💪 Сила за 1: +{base_power}{passive_line} | В отряде: ×{owned}\n\n"
         f"{_wallet_line(sd)}\n\nВыберите количество:"
     )
     buttons = []
@@ -231,7 +235,7 @@ async def cb_heal(callback: CallbackQuery, state: FSMContext, balance: dict, db_
     foods = balance.get("foods", [])
     total_whiskers = sum(_min_whiskers_for_cat(c, foods) for c in wounded)
     text = (
-        "💊 <b>ЛЕЧЕНИЕ КОТОВ</b> (за ✂️ Усы)\n"
+        "💊 <b>ЛЕЧЕНИЕ КОТОВ</b> (за 🩹 Хилки)\n"
         + _wallet_line(sd)
         + "\n\n"
         + "\n".join(
@@ -242,7 +246,7 @@ async def cb_heal(callback: CallbackQuery, state: FSMContext, balance: dict, db_
     )
     buttons = [
         [InlineKeyboardButton(
-            text=f"{'✅' if sd.get('whiskers', 0) >= total_whiskers else '❌'} 🩹 Вылечить всех ({total_whiskers} ✂️)",
+            text=f"{'✅' if sd.get('whiskers', 0) >= total_whiskers else '❌'} 🩹 Вылечить всех ({total_whiskers} 🩹)",
             callback_data="heal_all_apply",
         )]
     ]
@@ -251,7 +255,7 @@ async def cb_heal(callback: CallbackQuery, state: FSMContext, balance: dict, db_
         hp_val = int(f.get("heal_hp", 20))
         mark = "✅" if sd.get("whiskers", 0) >= w_cost else "❌"
         buttons.append([InlineKeyboardButton(
-            text=f"{mark} {f.get('name', '')} ({w_cost} ✂️ → +{hp_val} ❤️)",
+            text=f"{mark} {f.get('name', '')} ({w_cost} 🩹 → +{hp_val} ❤️)",
             callback_data=f"heal_food_{f.get('id')}",
         )])
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="screen_companions")])
@@ -270,7 +274,7 @@ async def cb_heal_all(callback: CallbackQuery, state: FSMContext, balance: dict,
     foods = balance.get("foods", [])
     total_cost = sum(_min_whiskers_for_cat(c, foods) for c in wounded)
     if sd.get("whiskers", 0) < total_cost:
-        await callback.answer(f"Недостаточно ✂️ Усов! Нужно {total_cost}, у вас {sd.get('whiskers', 0)}.", show_alert=True)
+        await callback.answer(f"Недостаточно 🩹 Хилок! Нужно {total_cost}, у вас {sd.get('whiskers', 0)}.", show_alert=True)
         return
     for c in wounded:
         c["hp"] = int(c.get("max_hp", 100))
@@ -280,7 +284,7 @@ async def cb_heal_all(callback: CallbackQuery, state: FSMContext, balance: dict,
     await save_player_state(db_session, callback.from_user.id, state, sd)
     await send_screen(
         callback,
-        f"✅ Вылечено котов: <b>{len(wounded)}</b> за <b>{total_cost} ✂️</b>!\n\n{_wallet_line(sd)}",
+        f"✅ Вылечено котов: <b>{len(wounded)}</b> за <b>{total_cost} 🩹</b>!\n\n{_wallet_line(sd)}",
         keyboard=build_keyboard([
             [InlineKeyboardButton(text="🐱 К отряду", callback_data="screen_companions")],
         ]),
@@ -299,9 +303,9 @@ async def cb_heal_food(callback: CallbackQuery, state: FSMContext, balance: dict
         return
     w_cost = int(food.get("cost_whiskers", 1))
     if sd.get("whiskers", 0) < w_cost:
-        await callback.answer(f"Недостаточно ✂️ Усов! Нужно {w_cost}.", show_alert=True)
+        await callback.answer(f"Недостаточно 🩹 Хилок! Нужно {w_cost}.", show_alert=True)
         return
-    text = f"💊 <b>{esc(food.get('name', ''))}</b> ({w_cost} ✂️ → +{food.get('heal_hp', 20)} ❤️)\n{_wallet_line(sd)}\n\nВыберите кота:"
+    text = f"💊 <b>{esc(food.get('name', ''))}</b> ({w_cost} 🩹 → +{food.get('heal_hp', 20)} ❤️)\n{_wallet_line(sd)}\n\nВыберите кота:"
     await send_screen(callback, text, keyboard=build_keyboard([
         [InlineKeyboardButton(
             text=f"{c.get('image', '🐱')} {c.get('name', '')} (❤️ {int(c.get('hp', 0))}/{c.get('max_hp', 0)})",
@@ -327,7 +331,7 @@ async def cb_heal_apply(callback: CallbackQuery, state: FSMContext, balance: dic
         return
     w_cost = int(food.get("cost_whiskers", 1))
     if sd.get("whiskers", 0) < w_cost:
-        await send_screen(callback, f"Недостаточно ✂️ Усов (нужно {w_cost}, есть {sd.get('whiskers', 0)}).", keyboard=build_keyboard([
+        await send_screen(callback, f"Недостаточно 🩹 Хилок (нужно {w_cost}, есть {sd.get('whiskers', 0)}).", keyboard=build_keyboard([
             [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_heal")]
         ]))
         return
@@ -335,7 +339,7 @@ async def cb_heal_apply(callback: CallbackQuery, state: FSMContext, balance: dic
     await save_player_state(db_session, callback.from_user.id, state, sd)
     await send_screen(
         callback,
-        f"✅ {esc(cat.get('name', ''))}: +{res.get('hpRestored', 0)} ❤️ (теперь {res.get('newHp')}/{cat.get('max_hp', 100)}, потрачено {w_cost} ✂️)\n\n{_wallet_line(sd)}",
+        f"✅ {esc(cat.get('name', ''))}: +{res.get('hpRestored', 0)} ❤️ (теперь {res.get('newHp')}/{cat.get('max_hp', 100)}, потрачено {w_cost} 🩹)\n\n{_wallet_line(sd)}",
         keyboard=build_keyboard([
             [InlineKeyboardButton(text="💊 Лечить ещё", callback_data="screen_heal")],
             [InlineKeyboardButton(text="🐱 К отряду", callback_data="screen_companions")],

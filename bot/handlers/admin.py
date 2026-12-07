@@ -171,13 +171,13 @@ async def cb_admin_privileges(callback: CallbackQuery, state: FSMContext, balanc
     text = (
         "🎁 <b>АДМИН-ПРИВИЛЕГИИ (для себя)</b>\n"
         "━━━━━━━━━━━━━━\n"
-        f"🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | ✂️ {sd.get('whiskers', 0)}\n"
+        f"🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | 🩹 {sd.get('whiskers', 0)}\n"
         f"⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)} | Уровень: {sd.get('player_level', 1)}"
     )
     await send_screen(callback, text, keyboard=build_keyboard([
         [InlineKeyboardButton(text="+1000 🐟", callback_data="admin_give_fish")],
         [InlineKeyboardButton(text="+500 🌿", callback_data="admin_give_catnip")],
-        [InlineKeyboardButton(text="+100 ✂️", callback_data="admin_give_whiskers")],
+        [InlineKeyboardButton(text="+100 🩹", callback_data="admin_give_whiskers")],
         [InlineKeyboardButton(text="⚡ Полная энергия", callback_data="admin_full_energy")],
         [InlineKeyboardButton(text="⬆️ +1 уровень", callback_data="admin_lvl_up")],
         [InlineKeyboardButton(text="🩹 Вылечить всех котов", callback_data="admin_heal_all")],
@@ -353,7 +353,7 @@ async def cb_admin_promos(callback: CallbackQuery, state: FSMContext, balance: d
     else:
         lines = [
             f"{'🟢' if p.active else '🔴'} <code>{esc(p.code)}</code> — "
-            f"+{p.reward_fish}🐟 +{p.reward_catnip}🌿 +{p.reward_whiskers}✂️ "
+            f"+{p.reward_fish}🐟 +{p.reward_catnip}🌿 +{p.reward_whiskers}🩹 "
             f"({p.uses_count}/{p.max_uses})"
             for p in promos
         ]
@@ -393,7 +393,7 @@ async def cb_admin_promo_create(callback: CallbackQuery, state: FSMContext, bala
     await send_screen(
         callback,
         "➕ <b>Создание промокода</b>\n\n"
-        "Отправьте в формате:\n<code>КОД РЫБА МЯТА УСЫ ЛИМИТ</code>\n"
+        "Отправьте в формате:\n<code>КОД РЫБА МЯТА ХИЛКИ ЛИМИТ</code>\n"
         "Например: <code>CAT500 500 25 10 50</code>\n"
         "(игроки активируют через /promo КОД или кнопку 🎟 Промокод)",
         keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_promos")]], show_nav=False),
@@ -441,7 +441,7 @@ async def msg_admin_promo_create(message: Message, state: FSMContext, balance: d
     await state.set_state(None)
     await send_screen(
         message,
-        f"✅ Промокод <code>{esc(code)}</code> сохранён: +{fish}🐟 +{catnip}🌿 +{whiskers}✂️ (лимит {limit})",
+        f"✅ Промокод <code>{esc(code)}</code> сохранён: +{fish}🐟 +{catnip}🌿 +{whiskers}🩹 (лимит {limit})",
         keyboard=build_keyboard([[InlineKeyboardButton(text="🎟 К промокодам", callback_data="admin_promos")]], show_nav=False),
     )
 

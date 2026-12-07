@@ -160,7 +160,9 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
         loot_bonus += n.get("bonus_loot_pct", 0) / 100
 
     gb = calc_gear_bonuses(state, balance)
-    tl = sum(c.get("stats", {}).get("lck", 0) * max(1, int(c.get("count", 1))) for c in team) + gb["lck"]
+    npc_luck = sum(n.get("bonus_luck_flat", 0) for n in state.get("npc_hired", []))
+    xp_bonus = sum(n.get("bonus_xp_pct", 0) for n in state.get("npc_hired", [])) / 100
+    tl = sum(c.get("stats", {}).get("lck", 0) * max(1, int(c.get("count", 1))) for c in team) + gb["lck"] + npc_luck
     ti = sum(c.get("stats", {}).get("ins", 0) * max(1, int(c.get("count", 1))) for c in team) + gb["ins"]
     fr = 0.0
     if _has_dorado(state, balance):
@@ -227,6 +229,7 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
         fish_gained += int(base_fish * fm)
         state["fish"] = state.get("fish", 0) + fish_gained
         xp_gained += 20 + random.randint(0, 20)
+        xp_gained = int(xp_gained * (1 + xp_bonus))
         state["player_xp"] = state.get("player_xp", 0) + xp_gained
         for idx, l in enumerate(loot):
             state.setdefault("inventory", []).append({

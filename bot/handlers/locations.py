@@ -14,6 +14,8 @@ from bot.engine.clans import (
     start_clan_raid,
     get_or_spawn_boss,
     attack_clan_boss,
+    calc_fort_defense_pct,
+    is_clan_retarget_day,
 )
 from bot.handlers.base import send_screen, esc
 
@@ -36,11 +38,11 @@ async def cb_locations(callback: CallbackQuery, state: FSMContext, balance: dict
     for l in balance.get("locations", []):
         req = l.get("min_level", 1)
         unlocked = lvl >= req
-        lock_icon = "🔓" if unlocked else f"🔒 Ур.{req}"
         wipe_tag = " ☠️вайп" if l.get("wipe") else ""
         feats = ", ".join(l.get("features", []))
+        prefix = "" if unlocked else f"🔒 <i>Ур.{req}</i> "
         lines.append(
-            f"{lock_icon} <b>{esc(l.get('name'))}</b> — {'⚠️' * l.get('danger', 0)}{wipe_tag} | ⚡{l.get('energy_cost')}\n"
+            f"{prefix}<b>{esc(l.get('name'))}</b> — {'⚠️' * l.get('danger', 0)}{wipe_tag} | ⚡{l.get('energy_cost')}\n"
             f"   <i>({esc(feats)})</i>"
         )
         if unlocked:
@@ -71,12 +73,13 @@ async def cb_clan_locs(callback: CallbackQuery, state: FSMContext, balance: dict
     contrib = c_res.scalar_one_or_none()
     my_score = contrib.score if contrib else 0
 
+    retarget_status = "🟢 Сегодня можно менять цели!" if is_clan_retarget_day() else "📅 Смена целей: пн и ср"
     lines = [
         f"🏴 <b>ЛОКАЦИИ ГРУППИРОВКИ: {esc(club.get('name', clan_id))}</b>",
-        f"👑 Глава: <code>{clan.leader_id or '—'}</code>{' (Вы)' if is_leader else ''}",
+        f"👑 Глава: <code>{clan.leader_id or '—'}</code>{' (Вы)' if is_leader else ''} | {retarget_status}",
         f"⭐ Очки клана: <b>{clan.weekly_score}</b> | Ваш вклад: <b>{my_score}</b> | 🧶 Скрап: <b>{sd.get('scrap', 0)}</b>",
         "",
-        "<i>Отправка возможна только в подсвеченные ✅ цели вашего клана (длительность: 1 ч):</i>",
+        "<i>Отправка возможна только в зелёные 🟢 цели вашего клана (длительность: 1 ч):</i>",
     ]
     buttons = []
     if is_leader:
@@ -85,7 +88,7 @@ async def cb_clan_locs(callback: CallbackQuery, state: FSMContext, balance: dict
     for l in balance.get("clan_locations", []):
         is_sel = l["id"] in selected
         fort = int((clan.fortifications or {}).get(l["id"], 0))
-        mark = "✅" if is_sel else "🔒"
+        mark = "🟢" if is_sel else "🔒"
         fort_tag = f" [🛡{fort}]" if fort else ""
         lines.append(f"{mark} <b>{esc(l['name'])}</b>{fort_tag} — <i>{esc(l['desc'])}</i>")
         buttons.append([InlineKeyboardButton(
@@ -147,7 +150,7 @@ async def cb_clan_loc_detail(callback: CallbackQuery, state: FSMContext, balance
     if not loc:
         return
     fort = int((clan.fortifications or {}).get(loc_id, 0))
-    def_pct = min(25, fort // 10)
+    def_pct = calc_fort_defense_pct(fort)
     text = (
         f"🏴 <b>{esc(loc['name'])}</b>\n"
         f"<i>{esc(loc['desc'])}</i>\n\n"

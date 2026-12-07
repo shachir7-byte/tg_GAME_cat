@@ -10,6 +10,29 @@ from bot.engine.state import create_initial_state
 from bot.engine.timers import sync_state
 
 
+def _refresh_cat_templates(sd: dict, balance: dict) -> None:
+    """Sync cat emojis/passive bonuses/protection flags from balance.json templates."""
+    tpl_map = {
+        c["id"]: c
+        for c in balance.get("starter_cats", []) + balance.get("companions", [])
+    }
+    cats = ([sd.get("owner_cat")] if sd.get("owner_cat") else []) + sd.get("companions", [])
+    for c in cats:
+        if not c:
+            continue
+        tpl = tpl_map.get(c.get("template_id"))
+        if not tpl:
+            continue
+        c["image"] = tpl.get("image", c.get("image", "🐱"))
+        c["passive_fish_per_hour"] = tpl.get("passive_fish_per_hour", 0)
+        c["cost_fish"] = tpl.get("cost_fish", c.get("cost_fish", 0))
+        c["cost_catnip"] = tpl.get("cost_catnip", c.get("cost_catnip", 0))
+        if tpl.get("indestructible"):
+            c["indestructible"] = True
+        if tpl.get("premium"):
+            c["premium"] = True
+
+
 async def load_player_state(
     db_session: AsyncSession,
     user_id: int,
@@ -42,8 +65,10 @@ async def load_player_state(
             sd["easter_used"] = player.easter_used
         else:
             sd = create_initial_state()
+        _refresh_cat_templates(sd, balance)
         await fsm_state.update_data(state_data=sd)
 
+    _refresh_cat_templates(sd, balance)
     sync_state(sd, int(time.time() * 1000), balance)
     return sd
 

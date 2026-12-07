@@ -4,7 +4,7 @@ from aiogram.fsm.context import FSMContext
 
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.engine.persistence import load_player_state, save_player_state
-from bot.engine.timers import calc_squad_power
+from bot.engine.timers import calc_squad_power, calc_passive_fish_per_hour
 from bot.handlers.base import send_screen, esc
 
 router = Router()
@@ -23,10 +23,8 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
         if o
         else "Хозяин не выбран"
     )
-    per_hour = balance.get("game", {}).get("passive_income_per_hour", 24)
+    per_hour = calc_passive_fish_per_hour(sd, balance)
     club = sd.get("club") or {}
-    if club.get("bonus_type") == "resources":
-        per_hour = round(per_hour * (1 + club.get("bonus_value", 0) / 100), 1)
 
     if not text:
         nick = esc(sd.get("nickname") or "Игрок")
@@ -34,7 +32,7 @@ async def show_main_menu(target, state: FSMContext, balance: dict, db_session, t
         header = f"👤 <b>{nick}</b> (Ур. {sd.get('player_level', 1)}) | {esc(club_name)}\n{o_line}"
         resources = (
             f"🐟 {sd.get('fish', 0)} | 🌿 {sd.get('catnip', 0)} | "
-            f"✂️ {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | "
+            f"🩹 {sd.get('whiskers', 0)} | 🧶 {sd.get('scrap', 0)} | "
             f"⚡ {int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}\n"
             f"📈 Пассив города: +{per_hour} 🐟/ч"
         )
@@ -72,7 +70,7 @@ async def cb_help(callback: CallbackQuery, state: FSMContext, balance: dict, db_
         "📖 <b>О ГОРОДЕ КОТОГРАД</b>\n\n"
         "• 📍 <b>Локации</b> — 10 уровней двора, вылазки группировок (на 1ч) и клановые боссы.\n"
         "• 👤 <b>Профиль</b> — уровень, сила отряда, клан и пассивный доход.\n"
-        "• 🐱 <b>Коты</b> — отряд котов (×N стаки), 👑 Вожаки без зарплаты и лечение 💊 за ✂️ усы.\n"
+        "• 🐱 <b>Коты</b> — отряд котов (×N стаки), 👑 Вожаки без зарплаты и лечение 💊 за 🩹 хилки.\n"
         "• 🛒 <b>Лавка</b> — расходники, хилки, покупка экипировки и будущая торговая площадка.\n"
         "• 🎒 <b>Инвентарь</b> — активация наград, экипировка (по 1 копии) и продажа лута.\n"
         "• 💬 <b>Сообщество</b> — чат игроков, фидбек и промокоды.\n"

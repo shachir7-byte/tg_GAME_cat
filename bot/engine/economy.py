@@ -1,8 +1,11 @@
 import time
 import random
+from datetime import datetime
 from typing import List
+from zoneinfo import ZoneInfo
 
 DAY_MS = 24 * 60 * 60 * 1000
+MSK = ZoneInfo("Europe/Moscow")
 
 from bot.engine.timers import sync_state
 
@@ -41,6 +44,9 @@ def hire_npc(state: dict, npc_id: str, npc_template: dict, balance: dict) -> dic
         "bonus_loot_pct": npc_template.get("bonus_loot_pct", 0),
         "bonus_energy_cap": npc_template.get("bonus_energy_cap", 0),
         "bonus_sell_pct": npc_template.get("bonus_sell_pct", 0),
+        "bonus_xp_pct": npc_template.get("bonus_xp_pct", 0),
+        "bonus_passive_fish": npc_template.get("bonus_passive_fish", 0),
+        "bonus_luck_flat": npc_template.get("bonus_luck_flat", 0),
         "secret_room_chance": npc_template.get("secret_room_chance", 0),
         "temp_npc_chance": npc_template.get("temp_npc_chance", 0),
         "on_leave": False,
@@ -62,6 +68,20 @@ def fire_npc(state: dict, npc_id: str) -> dict:
 
 def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
     qty = max(1, int(qty))
+    item_id = item.get("id")
+    daily_limit = item.get("daily_limit")
+    if daily_limit:
+        today = datetime.now(MSK).strftime("%Y-%m-%d")
+        buys = state.setdefault("daily_key_buys", {})
+        day_rec = buys.get(today, {})
+        bought_today = int(day_rec.get(item_id, 0))
+        if bought_today + qty > daily_limit:
+            rem = max(0, daily_limit - bought_today)
+            return {
+                "ok": False,
+                "error": f"Лимит на сегодня: {daily_limit} шт./сутки (осталось доступно: {rem} шт.)",
+            }
+
     cost_fish = (item.get("cost_fish") or 0) * qty if item.get("cost_fish") is not None else None
     cost_catnip = (item.get("cost_catnip") or 0) * qty if item.get("cost_catnip") is not None else None
     if cost_fish is not None and state.get("fish", 0) < cost_fish:
@@ -73,7 +93,12 @@ def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
     if cost_catnip is not None:
         state["catnip"] -= cost_catnip
 
-    item_id = item.get("id")
+    if daily_limit:
+        today = datetime.now(MSK).strftime("%Y-%m-%d")
+        buys = state.setdefault("daily_key_buys", {})
+        # Оставляем только сегодняшнюю дату, чтобы словарь не рос бесконечно
+        state["daily_key_buys"] = {today: {**buys.get(today, {}), item_id: int(buys.get(today, {}).get(item_id, 0)) + qty}}
+
     amount = item.get("amount", 1) * qty
     if item_id == "whiskers_pack":
         state["whiskers"] = state.get("whiskers", 0) + amount
@@ -86,6 +111,7 @@ def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
                 "id": f"{item_id}_{int(time.time() * 1000)}_{idx}",
                 "item_id": item_id,
                 "name": item["name"],
+                "image": item.get("image", "🗝️"),
                 "type": item.get("type", "consumable"),
                 "amount": 1,
             })
@@ -127,13 +153,9 @@ def sell_loot(state: dict, item_id: str, qty: int, price_per_unit: int) -> dict:
 def rotate_shop_if_needed(state: dict, balance: dict, shop_items: list, now: int = None) -> list:
     if now is None:
         now = int(time.time() * 1000)
-    last = state.get("shop_last_rotation") or 0
-    if now - last >= DAY_MS or not state.get("shop_inventory"):
-        shuffled = list(shop_items)
-        random.shuffle(shuffled)
-        state["shop_inventory"] = shuffled[:4]
-        state["shop_last_rotation"] = now
-    return state.get("shop_inventory", [])
+    state["shop_inventory"] = list(shop_items)
+    state["shop_last_rotation"] = now
+    return state["shop_inventory"]
 
 
 def check_salary_cap(state: dict, balance: dict) -> bool:

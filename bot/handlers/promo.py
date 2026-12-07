@@ -51,7 +51,7 @@ async def redeem_promocode(db_session, user_id: int, raw_code: str, fsm_state: F
     if promo.reward_catnip:
         rewards.append(f"+{promo.reward_catnip} 🌿")
     if promo.reward_whiskers:
-        rewards.append(f"+{promo.reward_whiskers} ✂️")
+        rewards.append(f"+{promo.reward_whiskers} 🩹")
     return True, f"🎉 Промокод <code>{esc(code)}</code> активирован!\nНаграда: <b>{' | '.join(rewards) or 'бонус'}</b>"
 
 

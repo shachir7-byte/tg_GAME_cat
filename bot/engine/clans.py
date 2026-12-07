@@ -3,6 +3,7 @@ import random
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,20 @@ from bot.db.models import Player, ClanState, ClanMemberContribution, ClanBoss, C
 from bot.engine.state import create_companion
 from bot.engine.timers import calc_squad_power, sync_state
 from bot.engine.raid import _is_protected_cat
+
+MSK = ZoneInfo("Europe/Moscow")
+MIN_CLAN_WIN_SCORE = 500
+
+
+def calc_fort_defense_pct(fort_lvl: int) -> int:
+    """1% loss reduction per 10 scrap invested, capped at 25%."""
+    return min(25, max(0, int(fort_lvl) // 10))
+
+
+def is_clan_retarget_day(now_msk: Optional[datetime] = None) -> bool:
+    """Перехват и смена целей клана доступны в понедельник (старт) и среду (передел)."""
+    dt = now_msk or datetime.now(MSK)
+    return dt.isoweekday() in (1, 3)
 
 
 def _now_utc() -> datetime:
@@ -106,16 +121,23 @@ async def toggle_clan_location(
     user_id: int,
     loc_id: str,
     balance: dict,
+    force: bool = False,
 ) -> tuple[bool, str]:
     clan = await ensure_clan_state(db_session, clan_id, balance)
     if clan.leader_id != user_id:
         return False, "Только глава группировки может выбирать клановые локации."
 
+    sel = list(clan.selected_locations or [])
+    if not force and not is_clan_retarget_day() and len(sel) >= 3:
+        return (
+            False,
+            "📅 Перехват и смена целей клана доступны только по средам (и в понедельник на старте недели).",
+        )
+
     valid_ids = {l["id"] for l in balance.get("clan_locations", [])}
     if loc_id not in valid_ids:
         return False, "Клановая локация не найдена."
 
-    sel = list(clan.selected_locations or [])
     if loc_id in sel:
         if len(sel) <= 1:
             return False, "У клана должна быть выбрана хотя бы 1 локация."
@@ -156,7 +178,7 @@ async def fortify_clan_location(
     clan.weekly_score = int(clan.weekly_score or 0) + scrap_amount
     await db_session.commit()
     lvl = forts[loc_id]
-    def_pct = min(25, lvl // 10)
+    def_pct = calc_fort_defense_pct(lvl)
     return True, f"🧶 Локация укреплена на +{scrap_amount} (уровень защиты: {lvl}, -{def_pct}% к шансу потерь)!"
 
 
@@ -220,7 +242,7 @@ async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, bala
     clan_res = await db_session.execute(select(ClanState).where(ClanState.clan_id == job.clan_id))
     clan = clan_res.scalar_one_or_none()
     fort_lvl = int((clan.fortifications or {}).get(job.location_id, 0)) if clan else 0
-    def_reduction = min(0.25, fort_lvl / 400.0)
+    def_reduction = calc_fort_defense_pct(fort_lvl) / 100.0
     luck_reduction = min(0.20, job.team_luck * 0.002)
 
     fish_reward = int(loc["base_fish"] * (job.sent_pct / 100) * (1 + min(1.5, job.sent_power / 500)))
@@ -308,10 +330,6 @@ async def settle_weekly_clan_war(db_session: AsyncSession, balance: dict) -> lis
     notifications = []
 
     for clan in clans:
-        is_winner = (clan.weekly_score or 0) > 0 and (clan.weekly_score or 0) >= max_score
-        mult = 1.0 if is_winner else 0.5
-        status_label = "🏆 Победа клана" if is_winner else "📉 Поражение клана (награда 50%)"
-
         m_res = await db_session.execute(
             select(ClanMemberContribution)
             .where(ClanMemberContribution.clan_id == clan.clan_id)
@@ -319,7 +337,17 @@ async def settle_weekly_clan_war(db_session: AsyncSession, balance: dict) -> lis
         )
         contribs = m_res.scalars().all()
         if not contribs:
+            clan.weekly_score = 0
+            clan.fortifications = {}
             continue
+        active_members = sum(1 for c in contribs if (c.score or 0) > 0)
+        is_winner = (
+            active_members >= 1
+            and (clan.weekly_score or 0) >= MIN_CLAN_WIN_SCORE
+            and (clan.weekly_score or 0) >= max_score
+        )
+        mult = 1.0 if is_winner else 0.5
+        status_label = "🏆 Победа клана" if is_winner else "📉 Поражение / недобор очков (награда 50%)"
         rare_cat = next((c["id"] for c in balance.get("companions", []) if c["id"] == "sphinx_oracle"), None)
 
         for rank, contrib in enumerate(contribs, start=1):

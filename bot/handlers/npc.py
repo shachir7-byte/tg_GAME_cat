@@ -23,6 +23,12 @@ def _npc_effect_text(npc: dict) -> str:
         parts.append(f"+{npc['bonus_energy_cap']} макс. ⚡")
     if npc.get("bonus_sell_pct"):
         parts.append(f"+{npc['bonus_sell_pct']}% к продаже лута")
+    if npc.get("bonus_xp_pct"):
+        parts.append(f"+{npc['bonus_xp_pct']}% XP в вылазках")
+    if npc.get("bonus_passive_fish"):
+        parts.append(f"+{npc['bonus_passive_fish']} 🐟/ч пассивно")
+    if npc.get("bonus_luck_flat"):
+        parts.append(f"+{npc['bonus_luck_flat']} к удаче отряда")
     if npc.get("secret_room_chance"):
         parts.append(f"{int(npc['secret_room_chance'] * 100)}% шанс тайной комнаты")
     if npc.get("temp_npc_chance"):

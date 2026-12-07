@@ -37,7 +37,7 @@ from bot.engine.persistence import load_player_state, save_player_state
 from bot.engine.raid import run_raid, _handle_wipe
 from bot.engine.shop import buy_item
 from bot.engine.state import create_companion, create_initial_state, load_balance
-from bot.engine.timers import sync_state, get_effective_stats, calc_squad_power
+from bot.engine.timers import sync_state, get_effective_stats, calc_squad_power, calc_passive_fish_per_hour
 from bot.engine.worker import send_batched_messages
 from bot.handlers import (
     admin, community, companions, fallback, inventory,
@@ -106,6 +106,7 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.balance["locations"]), 10)
         self.assertEqual(len(self.balance["clan_locations"]), 10)
         self.assertEqual(len(self.balance["clubs"]), 5)
+        self.assertEqual(len(self.balance["npc_types"]), 10)
 
     def test_shop_buy_and_heal_and_raid_and_wipe_protection(self):
         sd = create_initial_state()
@@ -194,14 +195,16 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             # Non-selected location rejected
             ok_bad, _ = await start_clan_raid(session, uid, sd, "bandits", "clan_10", 50, self.balance)
             self.assertFalse(ok_bad)
-            # Leader toggles clan_10 on (after removing clan_3)
-            await toggle_clan_location(session, "bandits", uid, "clan_3", self.balance)
-            ok_tgl, _ = await toggle_clan_location(session, "bandits", uid, "clan_10", self.balance)
+            # Leader toggles clan_10 on (after removing clan_3, force=True for any weekday test)
+            await toggle_clan_location(session, "bandits", uid, "clan_3", self.balance, force=True)
+            ok_tgl, _ = await toggle_clan_location(session, "bandits", uid, "clan_10", self.balance, force=True)
             self.assertTrue(ok_tgl)
 
-            # Fortify with scrap
+            # Fortify with scrap (verify scrap deducted and defense computed)
+            scrap_before = sd["scrap"]
             ok_f, _ = await fortify_clan_location(session, sd, "bandits", "clan_10", 50, self.balance)
             self.assertTrue(ok_f)
+            self.assertEqual(sd["scrap"], scrap_before - 50)
             await save_player_state(session, uid, fresh_fsm, sd)
 
             # Start & resolve clan raid -> reward pack in inventory
@@ -217,9 +220,9 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             await fresh_fsm.update_data(state_data=None)
             await inventory.cb_inv_activate_packs(_make_callback("inv_activate_packs", uid), fresh_fsm, self.balance, session)
 
-            # 4. Weekly clan war settle (top-1 + win 100% vs lose 50%)
+            # 4. Weekly clan war settle: score < MIN_CLAN_WIN_SCORE (500) gets 50% (defeat protection against empty/low-activity clans)
             notifs = await settle_weekly_clan_war(session, self.balance)
-            self.assertTrue(any("Итоги недели клана" in n["text"] for n in notifs))
+            self.assertTrue(any("награда 50%" in n["text"] for n in notifs))
 
             # 5. Boss Fight: damage, cooldown, kill -> reward pack in inventory, 24h expiry -> half reward
             await locations.cb_boss(_make_callback("screen_boss", uid), fresh_fsm, self.balance, session, mock_bot)
@@ -240,16 +243,27 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             _, exp_notifs = await get_or_spawn_boss(session, "shadows", self.balance)
             self.assertTrue(any("половина награды" in n["text"] for n in exp_notifs))
 
-            # 6. Equipment: buy into inventory -> equip max 1 copy -> duplicate blocked -> unequip -> sell
+            # 6. Equipment (Fish + Catnip gear) & 3-tier keys with 5/day limit
             await fresh_fsm.update_data(state_data=None)
+            sd_k = await load_player_state(session, uid, fresh_fsm, self.balance)
+            sd_k["fish"] = 10000
+            sd_k["catnip"] = 500
+            silver_item = next(i for i in self.balance["shop_items"] if i["id"] == "silver_key")
+            self.assertTrue(buy_shop_item(sd_k, silver_item, self.balance, qty=5)["ok"])
+            self.assertFalse(buy_shop_item(sd_k, silver_item, self.balance, qty=1)["ok"])  # 6th blocked by daily limit
+            await save_player_state(session, uid, fresh_fsm, sd_k)
+            await inventory.cb_inv_use_apply(_make_callback("inv_use_silver_key", uid), fresh_fsm, self.balance, session)
+
             await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_collar", uid), fresh_fsm, self.balance, session)
             await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_collar", uid), fresh_fsm, self.balance, session)
+            await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_cat_hat", uid), fresh_fsm, self.balance, session)
             await inventory.cb_inv_gear_equip(_make_callback("inv_gear_equip_collar", uid), fresh_fsm, self.balance, session)
+            await inventory.cb_inv_gear_equip(_make_callback("inv_gear_equip_cat_hat", uid), fresh_fsm, self.balance, session)
             cb_dup_gear = _make_callback("inv_gear_equip_collar", uid)
             await inventory.cb_inv_gear_equip(cb_dup_gear, fresh_fsm, self.balance, session)
             cb_dup_gear.answer.assert_awaited()
             sd_eq = await load_player_state(session, uid, fresh_fsm, self.balance)
-            self.assertEqual(sd_eq["gear_equipped"], ["collar"])
+            self.assertEqual(sd_eq["gear_equipped"], ["collar", "cat_hat"])
             await inventory.cb_inv_sell_apply(_make_callback("inv_sell_collar", uid), fresh_fsm, self.balance, session)
 
             # 7. Community + Feedback + Promo
@@ -325,8 +339,12 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         sd["starter_picked"] = True
         sd["fish"] = 100
         sd["last_updated"] = 1_000_000
+        leopold_tpl = next(c for c in self.balance["companions"] if c["id"] == "leopold")
+        sd["companions"].append(create_companion(leopold_tpl, {"count": 2}))
+        # Base 24 + 2 * 8 (Leopold) = 40/h -> +80 fish in 2h
+        self.assertEqual(calc_passive_fish_per_hour(sd, self.balance), 40.0)
         sync_state(sd, 1_000_000 + 2 * 3600 * 1000, self.balance)
-        self.assertEqual(sd["fish"], 148)
+        self.assertEqual(sd["fish"], 180)
 
 
 if __name__ == "__main__":
