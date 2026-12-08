@@ -15,13 +15,17 @@ router = Router()
 MSK = ZoneInfo("Europe/Moscow")
 
 
-def _item_price_label(item: dict, qty: int = 1) -> str:
+def _item_price_label(item: dict, qty: int = 1, currency: str = "default") -> str:
+    if currency == "catnip_alt" and item.get("cost_catnip_alt") is not None:
+        return f"{item['cost_catnip_alt'] * qty} 🌿"
     if item.get("cost_fish") is not None:
         return f"{item['cost_fish'] * qty} 🐟"
     return f"{item.get('cost_catnip', 0) * qty} 🌿"
 
 
-def _can_afford_item(sd: dict, item: dict, qty: int = 1) -> bool:
+def _can_afford_item(sd: dict, item: dict, qty: int = 1, currency: str = "default") -> bool:
+    if currency == "catnip_alt" and item.get("cost_catnip_alt") is not None:
+        return sd.get("catnip", 0) >= item["cost_catnip_alt"] * qty
     if item.get("cost_fish") is not None and sd.get("fish", 0) < item["cost_fish"] * qty:
         return False
     if item.get("cost_catnip") is not None and sd.get("catnip", 0) < item["cost_catnip"] * qty:
@@ -54,12 +58,14 @@ async def cb_shop_pick(callback: CallbackQuery, state: FSMContext, balance: dict
         await callback.answer("Товар не найден")
         return
     rem_today = _daily_remaining(sd, item)
-    limit_line = f"\n⏳ Лимит на сегодня: <b>осталось {rem_today}/{item['daily_limit']}</b>" if rem_today is not None else ""
+    has_alt = item.get("cost_catnip_alt") is not None
+    limit_line = f"\n⏳ Лимит за 🐟 на сегодня: <b>осталось {rem_today}/{item['daily_limit']}</b>" if rem_today is not None else ""
+    alt_line = f" (или <b>{item['cost_catnip_alt']} 🌿 без лимита</b>)" if has_alt else ""
     text = (
         f"🛍 <b>Покупка: {esc(item.get('name', ''))}</b>\n"
         f"<i>({esc(item.get('desc', ''))})</i>\n"
-        f"Цена за 1 шт.: {_item_price_label(item, 1)}{limit_line}\n\n"
-        f"{_wallet(sd)}\n\nВыберите нужное количество:"
+        f"Цена за 1 шт.: {_item_price_label(item, 1)}{alt_line}{limit_line}\n\n"
+        f"{_wallet(sd)}\n\nВыберите нужное количество и валюту:"
     )
     buttons = []
     if item_id == "energy_milk":
@@ -91,8 +97,26 @@ async def cb_shop_pick(callback: CallbackQuery, state: FSMContext, balance: dict
                 text=f"{mark} ×{qty} (+{amount * qty} {unit} • {_item_price_label(item, qty)})",
                 callback_data=f"shop_buy_qty_{item_id}:{qty}",
             )])
+        if has_alt:
+            for qty in (1, 3, 5, 10):
+                mark = "✅" if _can_afford_item(sd, item, qty, currency="catnip_alt") else "❌"
+                buttons.append([InlineKeyboardButton(
+                    text=f"{mark} ×{qty} за 🌿 ({_item_price_label(item, qty, currency='catnip_alt')})",
+                    callback_data=f"shop_buy_alt_{item_id}:{qty}",
+                )])
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="screen_shop")])
     await send_screen(callback, text, keyboard=build_keyboard(buttons, cols=2 if item_id != "energy_milk" else 1))
+
+
+@router.callback_query(F.data.startswith("shop_buy_alt_"))
+async def cb_shop_buy_alt(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    payload = callback.data.split("_", 3)[3]
+    if ":" not in payload:
+        await callback.answer("Неверные данные")
+        return
+    item_id, qty_s = payload.split(":", 1)
+    qty = max(1, int(qty_s)) if qty_s.isdigit() else 1
+    await _apply_shop_buy(callback, state, balance, db_session, item_id, qty, currency="catnip_alt")
 
 
 @router.callback_query(F.data.startswith("shop_buy_qty_"))
@@ -112,13 +136,13 @@ async def cb_shop_buy(callback: CallbackQuery, state: FSMContext, balance: dict,
     await _apply_shop_buy(callback, state, balance, db_session, item_id, 1)
 
 
-async def _apply_shop_buy(callback: CallbackQuery, state: FSMContext, balance: dict, db_session, item_id: str, qty: int):
+async def _apply_shop_buy(callback: CallbackQuery, state: FSMContext, balance: dict, db_session, item_id: str, qty: int, currency: str = "default"):
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
     item = next((i for i in balance.get("shop_items", []) if i["id"] == item_id), None)
     if not item:
         await callback.answer("Товар не найден")
         return
-    res = buy_item(sd, item, balance, qty=qty)
+    res = buy_item(sd, item, balance, qty=qty, currency=currency)
     if not res.get("ok"):
         await send_screen(callback, f"❌ {esc(res.get('error', 'Ошибка покупки'))}\n\n{_wallet(sd)}", keyboard=build_keyboard([
             [InlineKeyboardButton(text="◀️ Назад", callback_data=f"shop_pick_{item_id}")]

@@ -6,7 +6,7 @@ from aiogram.fsm.context import FSMContext
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.handlers.base import send_screen, esc
 from bot.engine.timers import get_effective_stats
-from bot.engine.raid import run_raid
+from bot.engine.raid import run_raid, calc_tier_max_loss_pct, get_location_tier
 from bot.engine.persistence import load_player_state, save_player_state
 from bot.handlers.menu import show_main_menu
 
@@ -69,9 +69,12 @@ async def cb_raid_confirm_loc(callback: CallbackQuery, state: FSMContext, balanc
     cost = loc.get("energy_cost", 1)
     energy = int(sd.get("energy", 0))
     runs = energy // cost if cost > 0 else 0
+    tier = get_location_tier(loc)
+    max_cap = int(calc_tier_max_loss_pct(tier) * 100)
+    risk_badge = f" (до {max_cap}% потерь)" if max_cap > 0 else " (без потерь при поражении)"
     text = (
-        f"<b>{esc(loc.get('name', ''))}</b>\n"
-        f"{'⚠️' * loc.get('danger', 0)}{' ВАЙП' if loc.get('wipe') else ''}\n"
+        f"⚔️ <b>Обычная вылазка: {esc(loc.get('name', ''))}</b>\n"
+        f"{'⚠️' * loc.get('danger', 0)}{risk_badge}\n"
         f"⏱ {loc.get('time_min')} мин | ⚡ {cost}\n"
         f"Добыча: {loc.get('fish_min')}–{loc.get('fish_max')} 🐟\n"
         f"Отряд: {_compact_team_text(team)}\n"
@@ -134,6 +137,7 @@ async def cb_raid_burn_all(callback: CallbackQuery, state: FSMContext, balance: 
 
     total_fish = 0
     total_xp = 0
+    total_comp = 0
     all_loot = []
     all_lost = []
     completed = 0
@@ -145,6 +149,7 @@ async def cb_raid_burn_all(callback: CallbackQuery, state: FSMContext, balance: 
             break
         res = run_raid(sd, loc, team, balance)
         completed += 1
+        total_comp += int(res.get("catnipComp", 0))
         if res.get("wiped"):
             wiped_res = res
             all_lost.extend(res.get("lostCompanions", []))
@@ -152,18 +157,21 @@ async def cb_raid_burn_all(callback: CallbackQuery, state: FSMContext, balance: 
         total_fish += res.get("fishGained", 0)
         total_xp += res.get("xpGained", 0)
         all_loot.extend(res.get("loot", []))
+        all_lost.extend(res.get("lostCompanions", []))
 
     await save_player_state(db_session, callback.from_user.id, state, sd)
     loot_str = ", ".join(f"{l.get('image', '')} {esc(l.get('name', ''))}" for l in all_loot) or "пусто"
+    comp_line = f" | 🌿 +{total_comp}" if total_comp > 0 else ""
     lines = [
-        f"⚡ <b>Серия вылазок ({completed} из {runs_possible}): {esc(loc.get('name', ''))}</b>",
-        f"🐟 +{total_fish} | ⭐ +{total_xp} XP",
+        f"⚡ <b>Серия обычных вылазок ({completed} из {runs_possible}): {esc(loc.get('name', ''))}</b>",
+        f"🐟 +{total_fish} | ⭐ +{total_xp} XP{comp_line}",
         f"🎒 Лут: {loot_str}",
     ]
     if wiped_res:
-        lines.append(f"\n☠️ <b>Остановлено вайпом на вылазке #{completed}!</b> ({esc(wiped_res.get('wipeReason', ''))})")
-        if all_lost:
-            lines.append(f"Потери: {esc(', '.join(c.get('name', '') for c in all_lost))}")
+        reason = wiped_res.get("defeatReason") or wiped_res.get("wipeReason") or "Отряд отступил"
+        lines.append(f"\n🛡️ <b>Вылазка #{completed} остановлена поражением!</b> ({esc(reason)})")
+    if all_lost:
+        lines.append(f"Потери в обычной вылазке: {esc(', '.join(c.get('name', '') for c in all_lost))}")
     lines.append(f"\n⚡ Осталось энергии: <b>{int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}</b>")
     await send_screen(callback, "\n".join(lines), keyboard=build_keyboard([
         [InlineKeyboardButton(text="◀️ К локациям", callback_data="screen_locations")],
@@ -173,23 +181,34 @@ async def cb_raid_burn_all(callback: CallbackQuery, state: FSMContext, balance: 
 
 async def _show_result(callback: CallbackQuery, result: dict, balance: dict, sd: dict):
     energy_line = f"⚡ Энергия: <b>{int(sd.get('energy', 0))}/{sd.get('energy_cap', 100)}</b>"
+    outcome = result.get("outcome", "clean_win")
+    comp = int(result.get("catnipComp", 0))
     if result.get("wiped"):
+        reason = result.get("defeatReason") or result.get("wipeReason") or "Отряд отступил"
+        title = "🛡️ <b>Обычная вылазка: отступление</b>" if outcome == "retreat" else "🛡️ <b>Обычная вылазка: поражение</b>"
         text = (
-            f"☠️ <b>ВАЙП!</b>\n{esc(result.get('wipeReason', ''))}\n"
+            f"{title}\n{esc(reason)}\n"
             f"Хозяин выжил{' (оберег сработал)' if result.get('usedNineLives') else ''}.\n"
-            f"Компенсация {balance.get('game', {}).get('wipe_compensation_percent', 20)}% в 🌿\n"
         )
+        if comp > 0:
+            text += f"🌿 Компенсация: +{comp} 🌿\n"
         if result.get("lostCompanions"):
-            text += f"☠️ Потери: {esc(', '.join(c.get('name', '') for c in result['lostCompanions']))}\n"
+            text += f"⚠️ Потери в обычной вылазке: {esc(', '.join(c.get('name', '') for c in result['lostCompanions']))}\n"
         text += f"\n{energy_line}"
     else:
         log_lines = "\n".join(esc(line) for line in result.get("log", []))
         loot_str = ", ".join(f"{l.get('image', '')} {esc(l.get('name', ''))}" for l in result.get("loot", [])) or "пусто"
+        header = "⚠️ <b>Обычная вылазка завершена с потерями!</b>" if outcome == "win_with_losses" else "✅ <b>Обычная вылазка завершена!</b>"
+        comp_tag = f" | 🌿 +{comp}" if comp > 0 else ""
+        loss_line = (
+            f"\n⚠️ Потери в обычной вылазке: {esc(', '.join(c.get('name', '') for c in result['lostCompanions']))}"
+            if result.get("lostCompanions") else ""
+        )
         text = (
-            f"✅ <b>Вылазка завершена!</b>\n\n"
+            f"{header}\n\n"
             f"{log_lines}\n\n"
-            f"🐟 +{result.get('fishGained', 0)} | ⭐ +{result.get('xpGained', 0)} XP\n"
-            f"🎒 Лут: {loot_str}\n"
+            f"🐟 +{result.get('fishGained', 0)} | ⭐ +{result.get('xpGained', 0)} XP{comp_tag}\n"
+            f"🎒 Лут: {loot_str}{loss_line}\n"
             f"{energy_line}"
         )
     loc_id = (result.get("location") or {}).get("id")

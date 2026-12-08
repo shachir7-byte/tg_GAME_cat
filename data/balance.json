@@ -71,28 +71,28 @@
     { "id": "large_heal", "name": "💊 Большой хил", "cost_whiskers": 5, "heal_hp": 150, "desc": "Полностью лечит кота (+150 ❤️) за 5 🩹." }
   ],
   "locations": [
-    { "id": "yard", "name": "🏠 1. Двор", "min_level": 1, "danger": 0, "wipe": false, "time_min": 5, "energy_cost": 20, "fish_min": 120, "fish_max": 160, "features": ["Безопасно, обучение"] },
-    { "id": "alley", "name": "🧱 2. Переулок", "min_level": 2, "danger": 1, "wipe": false, "time_min": 8, "energy_cost": 20, "fish_min": 140, "fish_max": 185, "features": ["Скрап 🧶, хилки 🩹"] },
-    { "id": "dump", "name": "🗑️ 3. Помойка", "min_level": 3, "danger": 1, "wipe": false, "time_min": 10, "energy_cost": 25, "fish_min": 160, "fish_max": 215, "features": ["Скрап 🧶, находки"] },
-    { "id": "attic", "name": "🏚️ 4. Чердаки", "min_level": 4, "danger": 2, "wipe": false, "time_min": 12, "energy_cost": 25, "fish_min": 190, "fish_max": 250, "features": ["Ловушки, хилки 🩹"] },
-    { "id": "market", "name": "🐟 5. Рыбный рынок", "min_level": 5, "danger": 2, "wipe": false, "time_min": 14, "energy_cost": 25, "fish_min": 225, "fish_max": 300, "features": ["Много 🐟, редкий лут"] },
-    { "id": "warehouse", "name": "📦 6. Старый склад", "min_level": 6, "danger": 2, "wipe": false, "time_min": 16, "energy_cost": 30, "fish_min": 260, "fish_max": 340, "features": ["Скрап 🧶, кейсы"] },
-    { "id": "basement", "name": "🕳️ 7. Сырой подвал", "min_level": 7, "danger": 3, "wipe": true, "time_min": 18, "energy_cost": 30, "fish_min": 300, "fish_max": 390, "features": ["Риск вайпа, артефакты"] },
-    { "id": "scrapyard", "name": "🚛 8. Автосвалка", "min_level": 8, "danger": 4, "wipe": true, "time_min": 22, "energy_cost": 30, "fish_min": 350, "fish_max": 450, "features": ["Шерстяной оберег, 🧶"] },
-    { "id": "roofs", "name": "🌙 9. Ночные крыши", "min_level": 9, "danger": 4, "wipe": true, "time_min": 25, "energy_cost": 35, "fish_min": 410, "fish_max": 520, "features": ["Звёздный глаз, 🌿"] },
-    { "id": "castle", "name": "🏰 10. Замок Хозяина", "min_level": 10, "danger": 5, "wipe": true, "time_min": 30, "energy_cost": 40, "fish_min": 500, "fish_max": 680, "features": ["Максимум лута и 🌿, мини-боссы"] }
+    { "id": "yard", "tier": 1, "name": "🏠 1. Двор", "min_level": 1, "danger": 0, "wipe": false, "time_min": 5, "energy_cost": 20, "fish_min": 120, "fish_max": 160, "features": ["Безопасно, обучение"] },
+    { "id": "alley", "tier": 2, "name": "🧱 2. Переулок", "min_level": 2, "danger": 1, "wipe": false, "time_min": 8, "energy_cost": 20, "fish_min": 140, "fish_max": 185, "features": ["Скрап 🧶, хилки 🩹"] },
+    { "id": "dump", "tier": 3, "name": "🗑️ 3. Помойка", "min_level": 3, "danger": 1, "wipe": false, "time_min": 10, "energy_cost": 25, "fish_min": 160, "fish_max": 215, "features": ["Скрап 🧶, находки"] },
+    { "id": "attic", "tier": 4, "name": "🏚️ 4. Чердаки", "min_level": 4, "danger": 2, "wipe": false, "time_min": 12, "energy_cost": 25, "fish_min": 190, "fish_max": 250, "features": ["Ловушки, хилки 🩹"] },
+    { "id": "market", "tier": 5, "name": "🐟 5. Рыбный рынок", "min_level": 5, "danger": 2, "wipe": false, "time_min": 14, "energy_cost": 25, "fish_min": 225, "fish_max": 300, "features": ["Много 🐟, риск победы с 🌿"] },
+    { "id": "warehouse", "tier": 6, "name": "📦 6. Старый склад", "min_level": 6, "danger": 2, "wipe": true, "time_min": 16, "energy_cost": 30, "fish_min": 260, "fish_max": 340, "features": ["Скрап 🧶, кейсы, до 10% потерь"] },
+    { "id": "basement", "tier": 7, "name": "🕳️ 7. Сырой подвал", "min_level": 7, "danger": 3, "wipe": true, "time_min": 18, "energy_cost": 30, "fish_min": 300, "fish_max": 390, "features": ["Артефакты, до 20% потерь"] },
+    { "id": "scrapyard", "tier": 8, "name": "🚛 8. Автосвалка", "min_level": 8, "danger": 4, "wipe": true, "time_min": 22, "energy_cost": 30, "fish_min": 350, "fish_max": 450, "features": ["Шерстяной оберег, 🧶, до 30% потерь"] },
+    { "id": "roofs", "tier": 9, "name": "🌙 9. Ночные крыши", "min_level": 9, "danger": 4, "wipe": true, "time_min": 25, "energy_cost": 35, "fish_min": 410, "fish_max": 520, "features": ["Звёздный глаз, 🌿, до 40% потерь"] },
+    { "id": "castle", "tier": 10, "name": "🏰 10. Замок Хозяина", "min_level": 10, "danger": 5, "wipe": true, "time_min": 30, "energy_cost": 40, "fish_min": 500, "fish_max": 680, "features": ["Максимум лута и 🌿, мини-боссы, до 50%"] }
   ],
   "clan_locations": [
-    { "id": "clan_1", "tier": 1, "name": "🏴 1. Окраина котов", "spec": "cats", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 180, "base_catnip": 10, "desc": "Без потерь • Фарм обычных котов" },
-    { "id": "clan_2", "tier": 2, "name": "🏴 2. Рыбный причал", "spec": "fish", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 320, "base_catnip": 10, "desc": "Без потерь • +75% к 🐟" },
-    { "id": "clan_3", "tier": 3, "name": "🏴 3. Мятная поляна", "spec": "catnip", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 220, "base_catnip": 35, "desc": "Без потерь • +40% к 🌿 мяте" },
-    { "id": "clan_4", "tier": 4, "name": "🏴 4. Старая котельная", "spec": "fish", "loss_chance": 0.3, "loss_pct": 0.2, "base_fish": 420, "base_catnip": 15, "desc": "Риск 30% потерять 20% • +75% к 🐟" },
-    { "id": "clan_5", "tier": 5, "name": "🏴 5. Лагерь бродяг", "spec": "cats", "loss_chance": 0.3, "loss_pct": 0.2, "base_fish": 300, "base_catnip": 20, "desc": "Риск 30% потерять 20% • Фарм котов" },
-    { "id": "clan_6", "tier": 6, "name": "🏴 6. Оранжерея", "spec": "catnip", "loss_chance": 0.3, "loss_pct": 0.2, "base_fish": 310, "base_catnip": 55, "desc": "Риск 30% потерять 20% • +40% к 🌿 мяте" },
-    { "id": "clan_7", "tier": 7, "name": "🏴 7. Портовый док", "spec": "fish", "loss_chance": 0.5, "loss_pct": 0.45, "base_fish": 600, "base_catnip": 25, "desc": "Риск 50% потерять 45% (удача дефает) • +75% 🐟" },
-    { "id": "clan_8", "tier": 8, "name": "🏴 8. Подземный тоннель", "spec": "fish", "loss_chance": 0.5, "loss_pct": 0.45, "base_fish": 720, "base_catnip": 30, "desc": "Риск 50% потерять 45% (удача дефает) • +75% 🐟" },
-    { "id": "clan_9", "tier": 9, "name": "🏴 9. Заросли валерианы", "spec": "catnip", "loss_chance": 0.5, "loss_pct": 0.45, "base_fish": 520, "base_catnip": 85, "desc": "Риск 50% потерять 45% • +40% к 🌿 мяте" },
-    { "id": "clan_10", "tier": 10, "name": "🏴 10. Цитадель Псов", "spec": "cats", "loss_chance": 0.7, "loss_pct": 0.65, "base_fish": 1100, "base_catnip": 75, "desc": "Фаталка: риск 70% потерять 65%, 95% возврат 🐟 • Фарм котов" }
+    { "id": "clan_1", "tier": 1, "name": "🏴 1. Окраина котов", "spec": "cats", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 180, "base_catnip": 10, "desc": "Без потерь при поражении • Фарм обычных котов" },
+    { "id": "clan_2", "tier": 2, "name": "🏴 2. Рыбный причал", "spec": "fish", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 320, "base_catnip": 10, "desc": "Без потерь при поражении • +75% к 🐟" },
+    { "id": "clan_3", "tier": 3, "name": "🏴 3. Мятная поляна", "spec": "catnip", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 220, "base_catnip": 35, "desc": "Без потерь при поражении • +40% к 🌿 мяте" },
+    { "id": "clan_4", "tier": 4, "name": "🏴 4. Старая котельная", "spec": "fish", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 420, "base_catnip": 15, "desc": "Без потерь при поражении • +75% к 🐟" },
+    { "id": "clan_5", "tier": 5, "name": "🏴 5. Лагерь бродяг", "spec": "cats", "loss_chance": 0.0, "loss_pct": 0.0, "base_fish": 300, "base_catnip": 20, "desc": "0% при поражении (5–15% шанс победы с потерями) • Фарм котов" },
+    { "id": "clan_6", "tier": 6, "name": "🏴 6. Оранжерея", "spec": "catnip", "loss_chance": 0.25, "loss_pct": 0.10, "base_fish": 310, "base_catnip": 55, "desc": "До 10% потерь (удача и 🧶 снижают) • +40% к 🌿 мяте" },
+    { "id": "clan_7", "tier": 7, "name": "🏴 7. Портовый док", "spec": "fish", "loss_chance": 0.35, "loss_pct": 0.20, "base_fish": 600, "base_catnip": 25, "desc": "До 20% потерь (удача и 🧶 снижают) • +75% 🐟" },
+    { "id": "clan_8", "tier": 8, "name": "🏴 8. Подземный тоннель", "spec": "fish", "loss_chance": 0.42, "loss_pct": 0.30, "base_fish": 720, "base_catnip": 30, "desc": "До 30% потерь (удача и 🧶 снижают) • +75% 🐟" },
+    { "id": "clan_9", "tier": 9, "name": "🏴 9. Заросли валерианы", "spec": "catnip", "loss_chance": 0.50, "loss_pct": 0.40, "base_fish": 520, "base_catnip": 85, "desc": "До 40% потерь (удача и 🧶 снижают) • +40% к 🌿 мяте" },
+    { "id": "clan_10", "tier": 10, "name": "🏴 10. Цитадель Псов", "spec": "cats", "loss_chance": 0.60, "loss_pct": 0.50, "base_fish": 1100, "base_catnip": 75, "desc": "До 50% потерь (макс. 50% от акк., 95% возврат 🐟) • Фарм котов" }
   ],
   "bosses": [
     { "level": 1, "name": "🐺 Злая Борзая", "max_hp": 3500, "reward_fish": 500, "reward_catnip": 10, "cat_count": 5, "cat_tier_min": 0, "cat_tier_max": 5 },
@@ -122,8 +122,8 @@
     { "id": "whiskers_pack", "name": "🩹 Хилки (+5)", "type": "consumable", "cost_fish": 30, "amount": 5, "desc": "+5 🩹 хилок для лечения 💊." },
     { "id": "energy_milk", "name": "🥛 Энерго-молоко", "type": "consumable", "cost_catnip": 10, "amount": 50, "desc": "+50 ⚡ энергии." },
     { "id": "case_key", "name": "🗝️ Чёрный ключ (Ур.1)", "type": "key", "cost_catnip": 25, "amount": 1, "sell_fish": 120, "desc": "Открывает кейс Ур.1 (150–400 🐟, 10–35 🌿, 15% шанс кота)." },
-    { "id": "silver_key", "name": "🥈 Серебряный ключ (Ур.2)", "type": "key", "cost_fish": 500, "amount": 1, "daily_limit": 5, "sell_fish": 250, "desc": "Открывает кейс Ур.2 (×3 дроп: 450–1200 🐟, 30–100 🌿, 25% шанс среднего кота). Лимит: 5/сутки." },
-    { "id": "gold_key", "name": "🥇 Золотой ключ (Ур.3)", "type": "key", "cost_fish": 1000, "amount": 1, "daily_limit": 5, "sell_fish": 500, "desc": "Открывает кейс Ур.3 (×5 дроп: 750–2000 🐟, 50–175 🌿, 40% шанс элитного кота/экипы). Лимит: 5/сутки." }
+    { "id": "silver_key", "name": "🥈 Серебряный ключ (Ур.2)", "type": "key", "cost_fish": 500, "cost_catnip_alt": 100, "amount": 1, "daily_limit": 5, "sell_fish": 250, "desc": "Открывает кейс Ур.2 (×3 дроп: 450–1200 🐟, 30–100 🌿, 25% шанс кота). Лимит 5/сутки за 🐟 или без лимита за 🌿." },
+    { "id": "gold_key", "name": "🥇 Золотой ключ (Ур.3)", "type": "key", "cost_fish": 1000, "cost_catnip_alt": 200, "amount": 1, "daily_limit": 5, "sell_fish": 500, "desc": "Открывает кейс Ур.3 (×5 дроп: 750–2000 🐟, 50–175 🌿, 40% шанс элитного кота/экипы). Лимит 5/сутки за 🐟 или без лимита за 🌿." }
   ],
   "global_event": {
     "id": "rain_with_tails",

@@ -11,7 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.db.models import Player, ClanState, ClanMemberContribution, ClanBoss, ClanRaidJob
 from bot.engine.state import create_companion
 from bot.engine.timers import calc_squad_power, sync_state
-from bot.engine.raid import _is_protected_cat
+from bot.engine.raid import (
+    _is_protected_cat,
+    calc_tier_max_loss_pct,
+    calc_luck_mitigation,
+    calc_win_with_loss_chance,
+    apply_account_cat_losses,
+)
 
 MSK = ZoneInfo("Europe/Moscow")
 MIN_CLAN_WIN_SCORE = 500
@@ -182,6 +188,16 @@ async def fortify_clan_location(
     return True, f"🧶 Локация укреплена на +{scrap_amount} (уровень защиты: {lvl}, -{def_pct}% к шансу потерь)!"
 
 
+async def get_user_active_clan_raids(db_session: AsyncSession, user_id: int) -> tuple[list[ClanRaidJob], int, int]:
+    """Возвращает активные КВ-выезды игрока, занятый % и свободный остаток %."""
+    active_res = await db_session.execute(
+        select(ClanRaidJob).where(ClanRaidJob.user_id == user_id, ClanRaidJob.status == "active")
+    )
+    jobs = active_res.scalars().all()
+    used_pct = sum(int(j.sent_pct or 0) for j in jobs)
+    return jobs, used_pct, max(0, 100 - used_pct)
+
+
 async def start_clan_raid(
     db_session: AsyncSession,
     user_id: int,
@@ -196,19 +212,27 @@ async def start_clan_raid(
     if loc_id not in (clan.selected_locations or []):
         return False, "Эта локация не выбрана вашим кланом! Отправлять отряд можно только в подсвеченные цели клана."
 
-    active_res = await db_session.execute(
-        select(ClanRaidJob).where(ClanRaidJob.user_id == user_id, ClanRaidJob.status == "active")
-    )
-    existing = active_res.scalar_one_or_none()
-    if existing:
+    active_jobs, used_pct, remaining_pct = await get_user_active_clan_raids(db_session, user_id)
+    if remaining_pct <= 0:
+        return False, "Все 100% силы отряда уже заняты в клановых выездах (КВ)!"
+    if any(j.location_id == loc_id for j in active_jobs):
+        existing = next(j for j in active_jobs if j.location_id == loc_id)
         rem = max(0, int((_ensure_utc(existing.finishes_at) - _now_utc()).total_seconds() // 60))
-        return False, f"Ваш клановый отряд уже в вылазке (возвращение через ~{rem} мин)."
+        return False, (
+            f"[КВ] Отряд уже направлен на эту локацию (возврат через ~{rem} мин). "
+            f"Свободные {remaining_pct}% можно отправить на другую активную локацию клана."
+        )
 
     power = calc_squad_power(sd, balance)
     if power <= 0:
         return False, "В отряде нет боеспособных котов!"
 
-    pct = max(10, min(100, int(pct)))
+    pct = max(1, min(100, int(pct)))
+    if pct > remaining_pct:
+        return False, f"Доступно только {remaining_pct}% свободной силы для КВ (уже занято {used_pct}%)."
+
+    loc = next((l for l in balance.get("clan_locations", []) if l["id"] == loc_id), {})
+    loc_name = loc.get("name", loc_id)
     sent_power = max(1, int(power * pct / 100))
     team_luck = sum(
         c.get("stats", {}).get("lck", 0) * max(1, int(c.get("count", 1)))
@@ -217,7 +241,7 @@ async def start_clan_raid(
     )
     now = _now_utc()
     job = ClanRaidJob(
-        id=f"craid_{user_id}_{int(time.time() * 1000)}",
+        id=f"craid_{user_id}_{int(time.time() * 1000)}_{len(active_jobs)}",
         user_id=user_id,
         clan_id=clan_id,
         location_id=loc_id,
@@ -230,20 +254,22 @@ async def start_clan_raid(
     )
     db_session.add(job)
     await db_session.commit()
-    return True, f"🏴 Отряд ({pct}% силы = {sent_power} 💪) отправлен на 1 час! По возвращении награда придёт в Инвентарь."
+    new_rem = max(0, remaining_pct - pct)
+    rem_note = f" Осталось свободных сил для КВ: {new_rem}% (можно отправить в другую точку)." if new_rem > 0 else " Задействованы все 100% сил."
+    return True, f"🏴 [КВ / Клановый выезд] Отряд ({pct}% силы = {sent_power} 💪) отправлен в «{loc_name}» на 1 ч!{rem_note}"
 
 
 async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, balance: dict) -> dict:
     loc = next((l for l in balance.get("clan_locations", []) if l["id"] == job.location_id), None)
     if not loc:
         job.status = "done"
-        return {"user_id": job.user_id, "text": "🏴 Клановый отряд вернулся."}
+        return {"user_id": job.user_id, "text": "🏴 [КВ] Клановый отряд вернулся."}
 
     clan_res = await db_session.execute(select(ClanState).where(ClanState.clan_id == job.clan_id))
     clan = clan_res.scalar_one_or_none()
     fort_lvl = int((clan.fortifications or {}).get(job.location_id, 0)) if clan else 0
-    def_reduction = calc_fort_defense_pct(fort_lvl) / 100.0
-    luck_reduction = min(0.20, job.team_luck * 0.002)
+    fort_def = calc_fort_defense_pct(fort_lvl) / 100.0
+    mitigation = calc_luck_mitigation(job.team_luck, fort_def_pct=fort_def)
 
     fish_reward = int(loc["base_fish"] * (job.sent_pct / 100) * (1 + min(1.5, job.sent_power / 500)))
     catnip_reward = int(loc["base_catnip"] * (job.sent_pct / 100) * (1 + min(1.0, job.sent_power / 800)))
@@ -260,34 +286,61 @@ async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, bala
             cat_tpl_id = random.choice(comps)["id"]
             cat_count = max(1, min(5, int(job.sent_power // 150) or 1))
 
-    loss_chance = max(0.0, loc["loss_chance"] - def_reduction - luck_reduction)
+    tier = int(loc.get("tier", 1))
+    tier_max_loss = calc_tier_max_loss_pct(tier)
+    loss_chance = max(0.0, loc["loss_chance"] - mitigation["chance_reduction"])
     loss_msg = ""
-    if loc["loss_chance"] > 0 and random.random() < loss_chance:
-        # Потери среди дешёвых котов в инвентаре игрока + компенсация на 10-й локе
-        p_res = await db_session.execute(select(Player).where(Player.user_id == job.user_id))
-        player = p_res.scalar_one_or_none()
+    outcome_tag = "✅ Успешный клановый выезд"
+
+    p_res = await db_session.execute(select(Player).where(Player.user_id == job.user_id))
+    player = p_res.scalar_one_or_none()
+
+    if loc["loss_chance"] > 0 and tier_max_loss > 0 and random.random() < loss_chance:
+        # Потери при тяжёлой стычке: строго не выше шкалы локации и не более 50% котов аккаунта
+        effective_pct = min(tier_max_loss, loc["loss_pct"] * (job.sent_pct / 100) * mitigation["loss_pct_mult"])
+        lost_names = []
         if player and player.state_json:
             sd = copy.deepcopy(player.state_json)
-            lost_names = []
-            new_comps = []
-            for c in sd.get("companions", []):
-                if _is_protected_cat(c):
-                    new_comps.append(c)
-                    continue
-                cnt = max(1, int(c.get("count", 1)))
-                lost_cnt = max(1, int(cnt * loc["loss_pct"] * (job.sent_pct / 100)))
-                rem = cnt - lost_cnt
-                if rem > 0:
-                    c["count"] = rem
-                    new_comps.append(c)
-                lost_names.append(f"{c.get('name', '')} ×{min(cnt, lost_cnt)}")
-            sd["companions"] = new_comps
+            lost_list = apply_account_cat_losses(
+                sd,
+                target_cats=None,
+                raw_loss_pct=effective_pct,
+                max_account_ratio=0.50,
+                wound_protected=False,
+                balance=balance,
+            )
             player.state_json = sd
-            if lost_names:
-                loss_msg = f"\n⚠️ Потери отряда: {', '.join(lost_names[:4])}"
-        if loc["tier"] == 10:
+            lost_names = [l.get("name", "") for l in lost_list if l.get("name")]
+        if lost_names:
+            outcome_tag = "🛡️ Тяжёлый бой КВ (частичные потери)"
+            loss_msg = f"\n⚠️ Потери отряда в КВ: {', '.join(lost_names[:4])}"
+        else:
+            outcome_tag = "🛡️ Стычка в КВ (удача/защита уберегли отряд)"
+        if tier == 10:
             fish_reward = int(fish_reward * 0.95)
-            loss_msg += "\n💰 Компенсация 95% в 🐟 за 10-ю локацию!"
+            loss_msg += "\n💰 Компенсация 95% в 🐟 за 10-ю локацию КВ!"
+    elif 5 <= tier <= 10 and random.random() < calc_win_with_loss_chance(tier, job.team_luck):
+        # Победа с риском (5–15% шанс на 5–10 ур.) с потерей до 15% и компенсацией в мяте 🌿
+        risk_pct = min(0.15, max(0.03, 0.15 * (job.sent_pct / 100) * mitigation["loss_pct_mult"]))
+        lost_names = []
+        if player and player.state_json:
+            sd = copy.deepcopy(player.state_json)
+            lost_list = apply_account_cat_losses(
+                sd,
+                target_cats=None,
+                raw_loss_pct=risk_pct,
+                max_account_ratio=0.50,
+                wound_protected=False,
+                balance=balance,
+            )
+            player.state_json = sd
+            lost_names = [l.get("name", "") for l in lost_list if l.get("name")]
+        comp_catnip = max(5, int((5 + tier * 2) * mitigation["comp_bonus_mult"]))
+        catnip_reward += comp_catnip
+        outcome_tag = "⚠️ Победа в КВ с частичным риском"
+        loss_msg = f"\n🌿 Компенсация в мяте за риск: +{comp_catnip} 🌿"
+        if lost_names:
+            loss_msg += f" | Потери: {', '.join(lost_names[:3])}"
 
     # Начисляем очки вклада
     c_id = f"{job.clan_id}:{job.user_id}"
@@ -301,7 +354,7 @@ async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, bala
         clan.weekly_score = int(clan.weekly_score or 0) + job.sent_power
 
     pack = make_reward_pack(
-        title=f"Награда клановой вылазки ({loc['name']})",
+        title=f"[КВ] Награда кланового выезда ({loc['name']})",
         fish=fish_reward,
         catnip=catnip_reward,
         cat_tpl_id=cat_tpl_id,
@@ -312,10 +365,11 @@ async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, bala
     job.status = "done"
 
     msg = (
-        f"🏴 <b>Клановый отряд вернулся!</b> ({loc['name']})\n"
-        f"⭐ Вклад: +{job.sent_power} очков"
+        f"🏴 <b>[КВ / Клановый выезд] Отряд вернулся!</b> ({loc['name']}, {job.sent_pct}% сил)\n"
+        f"{outcome_tag}\n"
+        f"⭐ Вклад в клан: +{job.sent_power} очков"
         f"{loss_msg}\n"
-        "🎁 Награда отправлена в ваш <b>🎒 Инвентарь</b> — зайдите и активируйте!"
+        "🎁 Награда КВ отправлена в ваш <b>🎒 Инвентарь</b> — зайдите и активируйте!"
     )
     return {"user_id": job.user_id, "text": msg}
 

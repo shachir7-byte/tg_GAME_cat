@@ -66,10 +66,11 @@ def fire_npc(state: dict, npc_id: str) -> dict:
     return {"ok": False, "error": "Вожак не найден"}
 
 
-def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
+def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1, currency: str = "default") -> dict:
     qty = max(1, int(qty))
     item_id = item.get("id")
-    daily_limit = item.get("daily_limit")
+    use_alt_catnip = currency == "catnip_alt" and item.get("cost_catnip_alt") is not None
+    daily_limit = None if use_alt_catnip else item.get("daily_limit")
     if daily_limit:
         today = datetime.now(MSK).strftime("%Y-%m-%d")
         buys = state.setdefault("daily_key_buys", {})
@@ -79,11 +80,15 @@ def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1) -> dict:
             rem = max(0, daily_limit - bought_today)
             return {
                 "ok": False,
-                "error": f"Лимит на сегодня: {daily_limit} шт./сутки (осталось доступно: {rem} шт.)",
+                "error": f"Лимит на сегодня за 🐟: {daily_limit} шт./сутки (осталось: {rem} шт.). За 🌿 — без лимита!",
             }
 
-    cost_fish = (item.get("cost_fish") or 0) * qty if item.get("cost_fish") is not None else None
-    cost_catnip = (item.get("cost_catnip") or 0) * qty if item.get("cost_catnip") is not None else None
+    if use_alt_catnip:
+        cost_fish = None
+        cost_catnip = int(item.get("cost_catnip_alt", 0)) * qty
+    else:
+        cost_fish = (item.get("cost_fish") or 0) * qty if item.get("cost_fish") is not None else None
+        cost_catnip = (item.get("cost_catnip") or 0) * qty if item.get("cost_catnip") is not None else None
     if cost_fish is not None and state.get("fish", 0) < cost_fish:
         return {"ok": False, "error": f"Недостаточно 🐟 (нужно {cost_fish}, есть {state.get('fish', 0)})"}
     if cost_catnip is not None and state.get("catnip", 0) < cost_catnip:

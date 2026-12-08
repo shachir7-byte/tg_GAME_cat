@@ -34,7 +34,15 @@ from bot.engine.clans import (
 from bot.engine.economy import buy_shop_item, heal_cat
 from bot.engine.nicknames import validate_nickname
 from bot.engine.persistence import load_player_state, save_player_state
-from bot.engine.raid import run_raid, _handle_wipe
+from bot.engine.raid import (
+    run_raid,
+    _handle_defeat,
+    calc_tier_max_loss_pct,
+    calc_luck_mitigation,
+    calc_win_with_loss_chance,
+    apply_account_cat_losses,
+    count_account_cats,
+)
 from bot.engine.shop import buy_item
 from bot.engine.state import create_companion, create_initial_state, load_balance
 from bot.engine.timers import sync_state, get_effective_stats, calc_squad_power, calc_passive_fish_per_hour
@@ -137,16 +145,45 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(raid_res["wiped"])
         self.assertEqual(sd["total_raids"], 1)
 
-        cheap = create_companion(self.balance["companions"][0], {"id": "cheap_1"})
+        cheap = create_companion(self.balance["companions"][0], {"id": "cheap_1", "count": 10})
         rich = create_companion(
             next(c for c in self.balance["companions"] if c["id"] == "archibald_iii"),
             {"id": "rich_1"},
         )
         sd["companions"] = [cheap, rich]
-        lost = _handle_wipe(sd, [sd["owner_cat"], cheap, rich], 100, self.balance, False)
-        self.assertEqual([c["id"] for c in lost], ["cheap_1"])
-        self.assertEqual(len(sd["companions"]), 1)
-        self.assertEqual(sd["companions"][0]["hp"], 0)
+        total_before = count_account_cats(sd)  # 1 owner + 10 cheap + 1 rich = 12
+        # Tier 5: 0% losses on defeat
+        self.assertEqual(calc_tier_max_loss_pct(5), 0.0)
+        lost_t5, _ = _handle_defeat(sd, [sd["owner_cat"], cheap, rich], 100, 5, calc_luck_mitigation(0), self.balance, False)
+        self.assertEqual(lost_t5, [])
+        # Tier 6..9 scales: 10%, 20%, 30%, 40%, never > 50% total account
+        self.assertEqual(calc_tier_max_loss_pct(6), 0.10)
+        self.assertEqual(calc_tier_max_loss_pct(7), 0.20)
+        self.assertEqual(calc_tier_max_loss_pct(8), 0.30)
+        self.assertEqual(calc_tier_max_loss_pct(9), 0.40)
+        self.assertEqual(calc_tier_max_loss_pct(10), 0.50)
+
+        lost_t9, comp_t9 = _handle_defeat(sd, [sd["owner_cat"], cheap, rich], 100, 9, calc_luck_mitigation(0), self.balance, False)
+        lost_qty = sum(c.get("lost_count", 1) for c in lost_t9)
+        self.assertLessEqual(lost_qty, total_before // 2)
+        self.assertEqual(lost_qty, 4)  # 40% of 10 cheap cats
+        self.assertGreater(comp_t9, 0)
+        self.assertEqual(rich["hp"], 0)
+        self.assertTrue(rich["wounded"])
+
+        # Win-with-losses 5-15% and luck mitigation
+        self.assertEqual(calc_win_with_loss_chance(4, 0), 0.0)
+        self.assertTrue(0.05 <= calc_win_with_loss_chance(5, 0) <= 0.15)
+        self.assertTrue(0.05 <= calc_win_with_loss_chance(10, 0) <= 0.15)
+        self.assertLess(calc_luck_mitigation(50)["loss_pct_mult"], calc_luck_mitigation(0)["loss_pct_mult"])
+
+        # Global 50% account cap enforcement even if raw_loss_pct=0.90
+        sd_cap = create_initial_state()
+        sd_cap["owner_cat"] = create_companion(self.balance["starter_cats"][0], {"is_owner": True, "id": "o1"})
+        sd_cap["companions"] = [create_companion(self.balance["companions"][0], {"id": "c1", "count": 4})]
+        # Total account = 5 -> max allowed lost = 2 (<= 50%)
+        lost_cap = apply_account_cat_losses(sd_cap, None, raw_loss_pct=0.90, max_account_ratio=0.50)
+        self.assertLessEqual(sum(x["lost_count"] for x in lost_cap), 2)
 
     async def test_full_handler_flow_clans_boss_gear_wipe_and_worker(self):
         storage = MemoryStorage()
@@ -207,13 +244,22 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sd["scrap"], scrap_before - 50)
             await save_player_state(session, uid, fresh_fsm, sd)
 
-            # Start & resolve clan raid -> reward pack in inventory
-            ok_cr, _ = await start_clan_raid(session, uid, sd, "bandits", "clan_10", 50, self.balance, duration_seconds=0)
-            self.assertTrue(ok_cr)
+            # Start & split clan raid % across 2 active clan locations -> [КВ] tags & reward packs
+            ok_cr1, cr1_msg = await start_clan_raid(session, uid, sd, "bandits", "clan_1", 40, self.balance, duration_seconds=0)
+            self.assertTrue(ok_cr1)
+            self.assertIn("[КВ", cr1_msg)
+            self.assertIn("60%", cr1_msg)
+            ok_cr2, cr2_msg = await start_clan_raid(session, uid, sd, "bandits", "clan_10", 60, self.balance, duration_seconds=0)
+            self.assertTrue(ok_cr2)
+            self.assertIn("100%", cr2_msg)
+            # Exceeding 100% blocked
+            ok_cr3, _ = await start_clan_raid(session, uid, sd, "bandits", "clan_2", 10, self.balance, duration_seconds=0)
+            self.assertFalse(ok_cr3)
             j_res = await session.execute(select(ClanRaidJob).where(ClanRaidJob.user_id == uid, ClanRaidJob.status == "active"))
-            job = j_res.scalar_one()
-            out = await resolve_clan_raid_job(session, job, self.balance)
-            self.assertIn("Инвентарь", out["text"])
+            for job in j_res.scalars().all():
+                out = await resolve_clan_raid_job(session, job, self.balance)
+                self.assertIn("[КВ", out["text"])
+                self.assertIn("Инвентарь", out["text"])
             await session.commit()
 
             # Reset fresh_fsm cache so it reads updated DB inventory
@@ -243,16 +289,49 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             _, exp_notifs = await get_or_spawn_boss(session, "shadows", self.balance)
             self.assertTrue(any("половина награды" in n["text"] for n in exp_notifs))
 
-            # 6. Equipment (Fish + Catnip gear) & 3-tier keys with 5/day limit
+            # 6. Equipment, 3-tier keys (5/day fish limit vs unlimited catnip), batch cases & Sell ALL
             await fresh_fsm.update_data(state_data=None)
             sd_k = await load_player_state(session, uid, fresh_fsm, self.balance)
             sd_k["fish"] = 10000
-            sd_k["catnip"] = 500
+            sd_k["catnip"] = 2500
             silver_item = next(i for i in self.balance["shop_items"] if i["id"] == "silver_key")
             self.assertTrue(buy_shop_item(sd_k, silver_item, self.balance, qty=5)["ok"])
-            self.assertFalse(buy_shop_item(sd_k, silver_item, self.balance, qty=1)["ok"])  # 6th blocked by daily limit
+            self.assertFalse(buy_shop_item(sd_k, silver_item, self.balance, qty=1)["ok"])  # 6th fish purchase blocked
+            # Unlimited purchase for catnip
+            self.assertTrue(buy_shop_item(sd_k, silver_item, self.balance, qty=10, currency="catnip_alt")["ok"])
             await save_player_state(session, uid, fresh_fsm, sd_k)
-            await inventory.cb_inv_use_apply(_make_callback("inv_use_silver_key", uid), fresh_fsm, self.balance, session)
+            # Batch open 5, custom open 3, open all remaining 7
+            await inventory.cb_inv_case_open(_make_callback("inv_case_open_silver_key:5", uid), fresh_fsm, self.balance, session)
+            await inventory.cb_inv_case_custom(_make_callback("inv_case_custom_silver_key", uid), fresh_fsm, self.balance, session)
+            self.assertEqual(await fresh_fsm.get_state(), inventory.InventoryStates.OPEN_CASES_QTY.state)
+            await inventory.msg_inv_case_custom_qty(_make_message("3", uid), fresh_fsm, self.balance, session)
+            self.assertIsNone(await fresh_fsm.get_state())
+            await inventory.cb_inv_case_open(_make_callback("inv_case_open_silver_key:all", uid), fresh_fsm, self.balance, session)
+
+            # Sell ALL button test
+            sd_s = await load_player_state(session, uid, fresh_fsm, self.balance)
+            for idx in range(4):
+                sd_s.setdefault("inventory", []).append({
+                    "id": f"mb_{idx}", "item_id": "magic_button", "name": "Волшебная пуговица", "type": "artefact", "amount": 1
+                })
+            fish_before_sell = sd_s["fish"]
+            await save_player_state(session, uid, fresh_fsm, sd_s)
+            await inventory.cb_inv_sell_all_apply(_make_callback("inv_sell_all_magic_button", uid), fresh_fsm, self.balance, session)
+            sd_after_sell = await load_player_state(session, uid, fresh_fsm, self.balance)
+            self.assertEqual(sd_after_sell["fish"], fish_before_sell + 4 * 250)
+            self.assertFalse(any(it.get("item_id") == "magic_button" for it in sd_after_sell["inventory"]))
+
+            # Solo raid defeat text must NOT contain "вайп"
+            cb_res_msg = _make_callback("raid_start_yard", uid)
+            await raid._show_result(
+                cb_res_msg,
+                {"wiped": True, "outcome": "defeat", "defeatReason": "Отряд отступил перед «Дикий кот»", "catnipComp": 10, "location": self.balance["locations"][0]},
+                self.balance,
+                sd_after_sell,
+            )
+            defeat_text = cb_res_msg.message.edit_text.call_args[0][0]
+            self.assertNotIn("вайп", defeat_text.lower())
+            self.assertIn("Обычная вылазка", defeat_text)
 
             await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_collar", uid), fresh_fsm, self.balance, session)
             await shop_buy.cb_shop_gear_buy(_make_callback("shop_gear_buy_collar", uid), fresh_fsm, self.balance, session)

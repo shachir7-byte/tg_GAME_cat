@@ -12,11 +12,13 @@ from bot.engine.clans import (
     toggle_clan_location,
     fortify_clan_location,
     start_clan_raid,
+    get_user_active_clan_raids,
     get_or_spawn_boss,
     attack_clan_boss,
     calc_fort_defense_pct,
     is_clan_retarget_day,
 )
+from bot.engine.raid import calc_tier_max_loss_pct, get_location_tier
 from bot.handlers.base import send_screen, esc
 
 router = Router()
@@ -38,11 +40,12 @@ async def cb_locations(callback: CallbackQuery, state: FSMContext, balance: dict
     for l in balance.get("locations", []):
         req = l.get("min_level", 1)
         unlocked = lvl >= req
-        wipe_tag = " ☠️вайп" if l.get("wipe") else ""
+        max_cap = int(calc_tier_max_loss_pct(get_location_tier(l)) * 100)
+        loss_tag = f" 🛡до {max_cap}%" if max_cap > 0 else ""
         feats = ", ".join(l.get("features", []))
         prefix = "" if unlocked else f"🔒 <i>Ур.{req}</i> "
         lines.append(
-            f"{prefix}<b>{esc(l.get('name'))}</b> — {'⚠️' * l.get('danger', 0)}{wipe_tag} | ⚡{l.get('energy_cost')}\n"
+            f"{prefix}<b>{esc(l.get('name'))}</b> — {'⚠️' * l.get('danger', 0)}{loss_tag} | ⚡{l.get('energy_cost')}\n"
             f"   <i>({esc(feats)})</i>"
         )
         if unlocked:
@@ -73,13 +76,17 @@ async def cb_clan_locs(callback: CallbackQuery, state: FSMContext, balance: dict
     contrib = c_res.scalar_one_or_none()
     my_score = contrib.score if contrib else 0
 
+    active_jobs, used_pct, rem_pct = await get_user_active_clan_raids(db_session, callback.from_user.id)
+    active_by_loc = {j.location_id: j for j in active_jobs}
+
     retarget_status = "🟢 Сегодня можно менять цели!" if is_clan_retarget_day() else "📅 Смена целей: пн и ср"
     lines = [
-        f"🏴 <b>ЛОКАЦИИ ГРУППИРОВКИ: {esc(club.get('name', clan_id))}</b>",
+        f"🏴 <b>[КВ] ЛОКАЦИИ ГРУППИРОВКИ: {esc(club.get('name', clan_id))}</b>",
         f"👑 Глава: <code>{clan.leader_id or '—'}</code>{' (Вы)' if is_leader else ''} | {retarget_status}",
         f"⭐ Очки клана: <b>{clan.weekly_score}</b> | Ваш вклад: <b>{my_score}</b> | 🧶 Скрап: <b>{sd.get('scrap', 0)}</b>",
+        f"💪 Силы для КВ: свободно <b>{rem_pct}%</b> / занято {used_pct}% (можно дробить по разным целям клана)",
         "",
-        "<i>Отправка возможна только в зелёные 🟢 цели вашего клана (длительность: 1 ч):</i>",
+        "<i>Отправка КВ возможна только в зелёные 🟢 цели вашего клана (длительность: 1 ч):</i>",
     ]
     buttons = []
     if is_leader:
@@ -90,9 +97,11 @@ async def cb_clan_locs(callback: CallbackQuery, state: FSMContext, balance: dict
         fort = int((clan.fortifications or {}).get(l["id"], 0))
         mark = "🟢" if is_sel else "🔒"
         fort_tag = f" [🛡{fort}]" if fort else ""
-        lines.append(f"{mark} <b>{esc(l['name'])}</b>{fort_tag} — <i>{esc(l['desc'])}</i>")
+        job = active_by_loc.get(l["id"])
+        job_tag = f" [⏳{job.sent_pct}%]" if job else ""
+        lines.append(f"{mark} <b>{esc(l['name'])}</b>{fort_tag}{job_tag} — <i>{esc(l['desc'])}</i>")
         buttons.append([InlineKeyboardButton(
-            text=f"{mark} {l['name']}{fort_tag}",
+            text=f"{mark} {l['name']}{fort_tag}{job_tag}",
             callback_data=f"clan_loc_{l['id']}",
         )])
 
@@ -151,21 +160,31 @@ async def cb_clan_loc_detail(callback: CallbackQuery, state: FSMContext, balance
         return
     fort = int((clan.fortifications or {}).get(loc_id, 0))
     def_pct = calc_fort_defense_pct(fort)
+    active_jobs, used_pct, rem_pct = await get_user_active_clan_raids(db_session, callback.from_user.id)
+    cur_job = next((j for j in active_jobs if j.location_id == loc_id), None)
+    status_line = f"💪 Свободные силы КВ: <b>{rem_pct}%</b> (занято {used_pct}%)"
+    if cur_job:
+        status_line += f"\n⏳ На этой точке уже в пути: <b>{cur_job.sent_pct}%</b> ({cur_job.sent_power} 💪)"
     text = (
-        f"🏴 <b>{esc(loc['name'])}</b>\n"
+        f"🏴 <b>[КВ] {esc(loc['name'])}</b>\n"
         f"<i>{esc(loc['desc'])}</i>\n\n"
         f"🛡 Укрепление скрапом: <b>{fort}</b> (-{def_pct}% к шансу потерь)\n"
-        f"🧶 Ваш скрап: <b>{sd.get('scrap', 0)}</b>\n\n"
-        "Отправить отряд на 1 час или укрепить точку:"
+        f"🧶 Ваш скрап: <b>{sd.get('scrap', 0)}</b>\n"
+        f"{status_line}\n\n"
+        "Отправить отряд КВ на 1 час (можно распределить % по разным точкам) или укрепить точку:"
     )
-    await send_screen(callback, text, keyboard=build_keyboard([
-        [InlineKeyboardButton(text="⚔️ Отправить 25%", callback_data=f"clan_send_{loc_id}:25")],
-        [InlineKeyboardButton(text="⚔️ Отправить 50%", callback_data=f"clan_send_{loc_id}:50")],
-        [InlineKeyboardButton(text="⚔️ Отправить 100%", callback_data=f"clan_send_{loc_id}:100")],
-        [InlineKeyboardButton(text="🧶 Укрепить +10", callback_data=f"clan_fortify_{loc_id}:10")],
-        [InlineKeyboardButton(text="🧶 Укрепить +50", callback_data=f"clan_fortify_{loc_id}:50")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="screen_clan_locs")],
-    ], cols=2))
+    buttons = []
+    if not cur_job and rem_pct > 0:
+        pcts = [p for p in (25, 50, 75, 100) if p <= rem_pct]
+        if rem_pct not in pcts:
+            pcts.append(rem_pct)
+        for p in pcts:
+            label = f"⚔️ Остаток ({p}%)" if (p == rem_pct and rem_pct < 100 and p not in (25, 50, 75)) else f"⚔️ Отправить {p}%"
+            buttons.append([InlineKeyboardButton(text=label, callback_data=f"clan_send_{loc_id}:{p}")])
+    buttons.append([InlineKeyboardButton(text="🧶 Укрепить +10", callback_data=f"clan_fortify_{loc_id}:10")])
+    buttons.append([InlineKeyboardButton(text="🧶 Укрепить +50", callback_data=f"clan_fortify_{loc_id}:50")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="screen_clan_locs")])
+    await send_screen(callback, text, keyboard=build_keyboard(buttons, cols=2))
 
 
 @router.callback_query(F.data.startswith("clan_send_"))

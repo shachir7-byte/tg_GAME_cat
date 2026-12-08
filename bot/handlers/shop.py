@@ -20,7 +20,12 @@ async def cb_shop(callback: CallbackQuery, state: FSMContext, balance: dict, db_
     )
     text = f"🛒 <b>ЛАВКА КОТОГРАДА</b>\n{wallet}\n\n<b>Расходники:</b>\n"
     for it in inv:
-        price = f"{it.get('cost_fish', 0)} 🐟" if it.get("cost_fish") is not None else f"{it.get('cost_catnip', 0)} 🌿"
+        if it.get("cost_fish") is not None and it.get("cost_catnip_alt") is not None:
+            price = f"{it['cost_fish']} 🐟 или {it['cost_catnip_alt']} 🌿"
+        elif it.get("cost_fish") is not None:
+            price = f"{it.get('cost_fish', 0)} 🐟"
+        else:
+            price = f"{it.get('cost_catnip', 0)} 🌿"
         text += f"• <b>{esc(it.get('name', ''))}</b> — {price}\n  <i>({esc(it.get('desc', ''))})</i>\n"
 
     buttons = [

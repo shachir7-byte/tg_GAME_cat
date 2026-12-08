@@ -1,8 +1,9 @@
 import random
 import time
 from aiogram import Router, F
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, Message
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import StatesGroup, State
 
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.handlers.base import send_screen, esc
@@ -12,6 +13,11 @@ from bot.engine.persistence import load_player_state, save_player_state
 router = Router()
 
 USABLE_IDS = ("golden_fish", "royal_catnip", "lucky_rod", "case_key", "silver_key", "gold_key")
+CASE_KEY_TIERS = {"case_key": 1, "silver_key": 2, "gold_key": 3}
+
+
+class InventoryStates(StatesGroup):
+    OPEN_CASES_QTY = State()
 
 
 def _sell_multiplier(sd: dict) -> float:
@@ -225,19 +231,29 @@ async def cb_inv_use_menu(callback: CallbackQuery, state: FSMContext, balance: d
     text = (
         "✨ <b>АКТИВАЦИЯ И КЕЙСЫ</b>\n\n"
         "📦 <b>Шансы контейнеров:</b>\n"
-        "• 🗝️ <b>Ур.1:</b> 150–400 🐟 + 10–35 🌿 + <b>15%</b> обычный кот\n"
-        "• 🥈 <b>Ур.2:</b> 450–1200 🐟 + 30–100 🌿 + <b>25%</b> средний кот\n"
-        "• 🥇 <b>Ур.3:</b> 750–2000 🐟 + 50–175 🌿 + <b>40%</b> элитный кот/экипа"
+        "• 🗝️ <b>Ур.1:</b> 150–400 🐟 + 10–35 🌿 + <b>15%</b> кот\n"
+        "• 🥈 <b>Ур.2:</b> 450–1200 🐟 + 30–100 🌿 + <b>25%</b> кот\n"
+        "• 🥇 <b>Ур.3:</b> 750–2000 🐟 + 50–175 🌿 + <b>40%</b> элита/экипа\n\n"
+        "<i>Нажмите на ключ, чтобы выбрать открытие 1 / 5 / 10 / Всех / Своего числа:</i>"
     )
-    buttons = [
-        [InlineKeyboardButton(text=f"{names[iid]} [×{cnt}]", callback_data=f"inv_use_{iid}")]
-        for iid, cnt in counts.items()
-    ]
+    buttons = []
+    for iid in ("case_key", "silver_key", "gold_key"):
+        if counts.get(iid):
+            buttons.append([InlineKeyboardButton(
+                text=f"📦 {names[iid]} [×{counts[iid]}]",
+                callback_data=f"inv_case_menu_{iid}",
+            )])
+    for iid in ("golden_fish", "royal_catnip", "lucky_rod"):
+        if counts.get(iid):
+            buttons.append([InlineKeyboardButton(
+                text=f"{names[iid]} [×{counts[iid]}]",
+                callback_data=f"inv_use_{iid}",
+            )])
     buttons.append([InlineKeyboardButton(text="◀️ В инвентарь", callback_data="screen_inventory")])
     await send_screen(callback, text, keyboard=build_keyboard(buttons))
 
 
-def _open_case(sd: dict, balance: dict, tier: int) -> str:
+def _roll_single_case(sd: dict, balance: dict, tier: int, idx_seed: int = 0) -> dict:
     mult = {1: 1, 2: 3, 3: 5}[tier]
     fish_win = random.randint(150 * mult, 400 * mult)
     catnip_win = random.randint(10 * mult, 35 * mult)
@@ -256,12 +272,12 @@ def _open_case(sd: dict, balance: dict, tier: int) -> str:
                 existing["count"] = max(1, int(existing.get("count", 1))) + 1
             else:
                 sd.setdefault("companions", []).append(create_companion(tpl, {"count": 1}))
-            extras.append(f"{tpl['image']} {tpl['name']} ×1")
+            extras.append(f"{tpl['image']} {tpl['name']}")
 
     if tier == 3 and random.random() < 0.30 and balance.get("gear"):
         g = random.choice(balance["gear"])
         sd.setdefault("inventory", []).append({
-            "id": f"gear_{g['id']}_{int(time.time() * 1000)}",
+            "id": f"gear_{g['id']}_{int(time.time() * 1000)}_{idx_seed}",
             "item_id": g["id"],
             "name": g["name"],
             "image": g["image"],
@@ -270,13 +286,163 @@ def _open_case(sd: dict, balance: dict, tier: int) -> str:
         })
         extras.append(f"{g['image']} {g['name']}")
 
-    extra_line = f"\n🎁 Редкий дроп: <b>{', '.join(extras)}</b>!" if extras else ""
-    return f"📦 Кейс Ур.{tier} открыт!\nВыпало: +{fish_win} 🐟 и +{catnip_win} 🌿{extra_line}"
+    return {"fish": fish_win, "catnip": catnip_win, "extras": extras}
+
+
+def open_cases_batch(sd: dict, balance: dict, key_item_id: str, qty: int) -> tuple[bool, str]:
+    tier = CASE_KEY_TIERS.get(key_item_id)
+    if not tier:
+        return False, "Неизвестный тип ключа."
+    qty = int(qty)
+    if qty <= 0:
+        return False, "Количество должно быть положительным числом."
+    inv = sd.get("inventory", [])
+    avail = sum(1 for it in inv if it.get("item_id") == key_item_id)
+    if avail <= 0:
+        return False, "У вас нет ключей этого уровня."
+    if qty > avail:
+        return False, f"Недостаточно ключей: доступно {avail} шт."
+
+    removed = 0
+    new_inv = []
+    for it in inv:
+        if it.get("item_id") == key_item_id and removed < qty:
+            removed += 1
+            continue
+        new_inv.append(it)
+    sd["inventory"] = new_inv
+
+    total_fish = 0
+    total_catnip = 0
+    extra_counts: dict[str, int] = {}
+    for i in range(qty):
+        drop = _roll_single_case(sd, balance, tier, idx_seed=i)
+        total_fish += drop["fish"]
+        total_catnip += drop["catnip"]
+        for ex in drop["extras"]:
+            extra_counts[ex] = extra_counts.get(ex, 0) + 1
+
+    extra_list = [f"{name} ×{cnt}" if cnt > 1 else name for name, cnt in extra_counts.items()]
+    extra_line = f"\n🎁 Редкий дроп: <b>{', '.join(extra_list)}</b>!" if extra_list else ""
+    header = f"📦 Открыт кейс Ур.{tier}!" if qty == 1 else f"📦 Открыто кейсов Ур.{tier}: <b>×{qty}</b>!"
+    return True, f"{header}\nИтого выпало: <b>+{total_fish} 🐟</b> и <b>+{total_catnip} 🌿</b>{extra_line}"
+
+
+def _build_case_menu(sd: dict, iid: str) -> tuple[str, list]:
+    tier = CASE_KEY_TIERS.get(iid, 1)
+    cnt = sum(1 for it in sd.get("inventory", []) if it.get("item_id") == iid)
+    names = {1: "🗝️ Чёрный ключ (Ур.1)", 2: "🥈 Серебряный ключ (Ур.2)", 3: "🥇 Золотой ключ (Ур.3)"}
+    text = (
+        f"📦 <b>ОТКРЫТИЕ КЕЙСОВ: {names.get(tier, '')}</b>\n"
+        f"🔑 Доступно ключей: <b>{cnt} шт.</b>\n\n"
+        "Выберите сколько кейсов открыть сразу:"
+    )
+    buttons = []
+    if cnt > 0:
+        row = []
+        for q in (1, 5, 10):
+            mark = "✅" if cnt >= q else "❌"
+            row.append(InlineKeyboardButton(text=f"{mark} ×{q}", callback_data=f"inv_case_open_{iid}:{q}"))
+        buttons.append(row)
+        buttons.append([InlineKeyboardButton(text=f"📦 Открыть все (×{cnt})", callback_data=f"inv_case_open_{iid}:all")])
+        buttons.append([InlineKeyboardButton(text="🔢 Ввести своё число", callback_data=f"inv_case_custom_{iid}")])
+    buttons.append([InlineKeyboardButton(text="◀️ К кейсам", callback_data="inv_use_menu")])
+    return text, buttons
+
+
+@router.callback_query(F.data.startswith("inv_case_menu_"))
+async def cb_inv_case_menu(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    iid = callback.data.split("_", 3)[3]
+    if iid not in CASE_KEY_TIERS:
+        await callback.answer("Неверный ключ")
+        return
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    text, buttons = _build_case_menu(sd, iid)
+    await send_screen(callback, text, keyboard=build_keyboard(buttons))
+
+
+@router.callback_query(F.data.startswith("inv_case_open_"))
+async def cb_inv_case_open(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    payload = callback.data.split("_", 3)[3]
+    if ":" not in payload:
+        await callback.answer("Неверные данные")
+        return
+    iid, qty_s = payload.split(":", 1)
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    avail = sum(1 for it in sd.get("inventory", []) if it.get("item_id") == iid)
+    qty = avail if qty_s == "all" else (int(qty_s) if qty_s.isdigit() else 1)
+    ok, msg = open_cases_batch(sd, balance, iid, qty)
+    if not ok:
+        await callback.answer(msg, show_alert=True)
+        return
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    rem = sum(1 for it in sd.get("inventory", []) if it.get("item_id") == iid)
+    buttons = []
+    if rem > 0:
+        buttons.append([InlineKeyboardButton(text=f"📦 Открыть ещё (осталось {rem})", callback_data=f"inv_case_menu_{iid}")])
+    buttons.append([InlineKeyboardButton(text="✨ Использовать / Кейсы", callback_data="inv_use_menu")])
+    buttons.append([InlineKeyboardButton(text="◀️ В инвентарь", callback_data="screen_inventory")])
+    await send_screen(callback, msg, keyboard=build_keyboard(buttons))
+
+
+@router.callback_query(F.data.startswith("inv_case_custom_"))
+async def cb_inv_case_custom(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    iid = callback.data.split("_", 3)[3]
+    if iid not in CASE_KEY_TIERS:
+        await callback.answer("Неверный ключ")
+        return
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    avail = sum(1 for it in sd.get("inventory", []) if it.get("item_id") == iid)
+    if avail <= 0:
+        await callback.answer("Ключи закончились!", show_alert=True)
+        return
+    await state.set_state(InventoryStates.OPEN_CASES_QTY)
+    await state.update_data(case_key_id=iid)
+    await send_screen(
+        callback,
+        f"🔢 <b>Введите количество кейсов для открытия</b> (от 1 до {avail}):",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data=f"inv_case_menu_{iid}")]]),
+    )
+
+
+@router.message(InventoryStates.OPEN_CASES_QTY)
+async def msg_inv_case_custom_qty(message: Message, state: FSMContext, balance: dict, db_session):
+    raw = (message.text or "").strip()
+    data = await state.get_data()
+    iid = data.get("case_key_id", "case_key")
+    if not raw.isdigit() or int(raw) <= 0:
+        await message.answer(
+            "Введите целое положительное число или нажмите Отмена.",
+            reply_markup=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data=f"inv_case_menu_{iid}")]]),
+        )
+        return
+    qty = int(raw)
+    sd = await load_player_state(db_session, message.from_user.id, state, balance)
+    ok, msg = open_cases_batch(sd, balance, iid, qty)
+    if not ok:
+        await message.answer(
+            f"❌ {esc(msg)}",
+            reply_markup=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data=f"inv_case_menu_{iid}")]]),
+        )
+        return
+    await state.set_state(None)
+    await save_player_state(db_session, message.from_user.id, state, sd)
+    rem = sum(1 for it in sd.get("inventory", []) if it.get("item_id") == iid)
+    buttons = []
+    if rem > 0:
+        buttons.append([InlineKeyboardButton(text=f"📦 Открыть ещё (осталось {rem})", callback_data=f"inv_case_menu_{iid}")])
+    buttons.append([InlineKeyboardButton(text="◀️ В инвентарь", callback_data="screen_inventory")])
+    await message.answer(msg, reply_markup=build_keyboard(buttons))
 
 
 @router.callback_query(F.data.startswith("inv_use_"))
 async def cb_inv_use_apply(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     iid = callback.data.split("_", 2)[2]
+    if iid in CASE_KEY_TIERS:
+        sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+        text, buttons = _build_case_menu(sd, iid)
+        await send_screen(callback, text, keyboard=build_keyboard(buttons))
+        return
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
     idx = next((i for i, it in enumerate(sd.get("inventory", [])) if it.get("item_id") == iid), None)
     if idx is None:
@@ -297,12 +463,6 @@ async def cb_inv_use_apply(callback: CallbackQuery, state: FSMContext, balance: 
     elif iid == "lucky_rod":
         sd["lucky_rod_active"] = True
         msg = "🎣 Счастливая удочка активирована: следующая вылазка даст ×2 🐟!"
-    elif iid == "case_key":
-        msg = _open_case(sd, balance, tier=1)
-    elif iid == "silver_key":
-        msg = _open_case(sd, balance, tier=2)
-    elif iid == "gold_key":
-        msg = _open_case(sd, balance, tier=3)
     else:
         msg = "Предмет использован."
     await save_player_state(db_session, callback.from_user.id, state, sd)
@@ -310,6 +470,23 @@ async def cb_inv_use_apply(callback: CallbackQuery, state: FSMContext, balance: 
         [InlineKeyboardButton(text="✨ Использовать ещё", callback_data="inv_use_menu")],
         [InlineKeyboardButton(text="◀️ В инвентарь", callback_data="screen_inventory")],
     ]))
+
+
+def sell_inventory_items(sd: dict, balance: dict, iid: str, sell_all: bool = False) -> tuple[int, int]:
+    """Продает 1 или все экземпляры предмета iid из инвентаря и возвращает (sold_count, total_fish)."""
+    sold = 0
+    total_fish = 0
+    new_inv = []
+    for it in sd.get("inventory", []):
+        if it.get("item_id") == iid and it.get("type") != "reward_pack" and (sell_all or sold == 0):
+            sold += 1
+            total_fish += _item_sell_price(it, balance, sd)
+        else:
+            new_inv.append(it)
+    if sold > 0:
+        sd["inventory"] = new_inv
+        sd["fish"] = sd.get("fish", 0) + total_fish
+    return sold, total_fish
 
 
 @router.callback_query(F.data == "inv_sell_menu")
@@ -330,25 +507,51 @@ async def cb_inv_sell_menu(callback: CallbackQuery, state: FSMContext, balance: 
     buttons = []
     for iid, entry in list(grouped.items())[:10]:
         price = _item_sell_price(entry["item"], balance, sd)
-        buttons.append([InlineKeyboardButton(
-            text=f"💰 Продать {entry['item'].get('name', iid)} [×{entry['count']}] (+{price} 🐟)",
+        cnt = entry["count"]
+        row = [InlineKeyboardButton(
+            text=f"💰 {entry['item'].get('name', iid)} ×1 (+{price} 🐟)",
             callback_data=f"inv_sell_{iid}",
-        )])
+        )]
+        if cnt > 1:
+            row.append(InlineKeyboardButton(
+                text=f"💥 Продать ВСЕ ×{cnt} (+{price * cnt} 🐟)",
+                callback_data=f"inv_sell_all_{iid}",
+            ))
+        else:
+            row.append(InlineKeyboardButton(
+                text=f"💥 Продать ВСЕ (+{price} 🐟)",
+                callback_data=f"inv_sell_all_{iid}",
+            ))
+        buttons.append(row)
     buttons.append([InlineKeyboardButton(text="◀️ В инвентарь", callback_data="screen_inventory")])
-    await send_screen(callback, "💰 <b>ПРОДАЖА ПРЕДМЕТОВ</b> (нажмите для продажи 1 шт.):", keyboard=build_keyboard(buttons))
+    await send_screen(
+        callback,
+        "💰 <b>ПРОДАЖА ПРЕДМЕТОВ</b>\nВыберите продажу <b>1 шт.</b> или <b>Продать ВСЕ</b>:",
+        keyboard=build_keyboard(buttons),
+    )
+
+
+@router.callback_query(F.data.startswith("inv_sell_all_"))
+async def cb_inv_sell_all_apply(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    iid = callback.data.split("_", 3)[3]
+    sd = await load_player_state(db_session, callback.from_user.id, state, balance)
+    sold, total_fish = sell_inventory_items(sd, balance, iid, sell_all=True)
+    if sold == 0:
+        await callback.answer("Предмет не найден")
+        return
+    await save_player_state(db_session, callback.from_user.id, state, sd)
+    await callback.answer(f"Продано ×{sold} за +{total_fish} 🐟")
+    await cb_inv_sell_menu(callback, state, balance, db_session)
 
 
 @router.callback_query(F.data.startswith("inv_sell_"))
 async def cb_inv_sell_apply(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     iid = callback.data.split("_", 2)[2]
     sd = await load_player_state(db_session, callback.from_user.id, state, balance)
-    idx = next((i for i, it in enumerate(sd.get("inventory", [])) if it.get("item_id") == iid and it.get("type") != "reward_pack"), None)
-    if idx is None:
+    sold, total_fish = sell_inventory_items(sd, balance, iid, sell_all=False)
+    if sold == 0:
         await callback.answer("Предмет не найден")
         return
-    item = sd["inventory"].pop(idx)
-    price = _item_sell_price(item, balance, sd)
-    sd["fish"] = sd.get("fish", 0) + price
     await save_player_state(db_session, callback.from_user.id, state, sd)
-    await callback.answer(f"Продано за +{price} 🐟")
+    await callback.answer(f"Продано за +{total_fish} 🐟")
     await cb_inv_sell_menu(callback, state, balance, db_session)
