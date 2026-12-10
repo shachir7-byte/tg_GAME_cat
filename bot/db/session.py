@@ -32,3 +32,7 @@ async def init_db():
             await conn.execute(
                 text("CREATE UNIQUE INDEX IF NOT EXISTS ix_players_nickname_lower ON players (nickname_lower)")
             )
+            promo_cols_res = await conn.execute(text("PRAGMA table_info(promocodes)"))
+            promo_cols = {row[1] for row in promo_cols_res.fetchall()}
+            if "extra_rewards" not in promo_cols:
+                await conn.execute(text("ALTER TABLE promocodes ADD COLUMN extra_rewards JSON"))

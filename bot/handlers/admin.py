@@ -10,7 +10,7 @@ from sqlalchemy import select, func, text
 from bot.config import ADMIN_IDS, PROXY_URL
 from bot.db.models import Player, Promocode, ClanRaidJob
 from bot.engine.clans import settle_weekly_clan_war, run_monthly_wipe, resolve_clan_raid_job
-from bot.engine.economy import heal_cat, buy_shop_item
+from bot.engine.economy import heal_cat, buy_shop_item, create_key_item, KEY_META_FALLBACK
 from bot.engine.nicknames import validate_nickname, is_nickname_taken, load_nickname_rules
 from bot.engine.persistence import load_player_state, save_player_state
 from bot.engine.raid import run_raid
@@ -25,6 +25,7 @@ class AdminStates(StatesGroup):
     CHECK_NICK = State()
     BROADCAST = State()
     CREATE_PROMO = State()
+    PROMO_CUSTOM = State()
 
 
 def is_admin(user_id: int | None) -> bool:
@@ -339,6 +340,74 @@ async def msg_admin_broadcast(message: Message, state: FSMContext, balance: dict
     )
 
 
+def _format_promo_summary(fish: int, catnip: int, whiskers: int, extra: dict | None, balance: dict) -> str:
+    parts = []
+    if fish:
+        parts.append(f"+{fish}🐟")
+    if catnip:
+        parts.append(f"+{catnip}🌿")
+    if whiskers:
+        parts.append(f"+{whiskers}🩹")
+    ex = extra or {}
+    if ex.get("key_id") and ex.get("key_count"):
+        k_name = KEY_META_FALLBACK.get(ex["key_id"], (ex["key_id"], "🗝️"))[0]
+        parts.append(f"+{ex['key_count']} {k_name}")
+    if ex.get("cat_id") and ex.get("cat_count"):
+        tpl = next((c for c in balance.get("companions", []) if c["id"] == ex["cat_id"]), None)
+        c_label = f"{tpl.get('image', '🐱')} {tpl['name']}" if tpl else ex["cat_id"]
+        parts.append(f"{c_label} ×{ex['cat_count']}")
+    return " ".join(parts) or "без наград"
+
+
+def _promo_builder_view(draft: dict, balance: dict) -> tuple[str, object]:
+    code = draft.get("code", "NEW")
+    fish = int(draft.get("fish", 0))
+    catnip = int(draft.get("catnip", 0))
+    whiskers = int(draft.get("whiskers", 0))
+    key_id = draft.get("key_id")
+    key_count = int(draft.get("key_count", 0))
+    cat_id = draft.get("cat_id")
+    cat_count = int(draft.get("cat_count", 0))
+    max_uses = max(1, int(draft.get("max_uses", 10)))
+
+    key_str = "—"
+    if key_id and key_count > 0:
+        key_str = f"{KEY_META_FALLBACK.get(key_id, (key_id, '🗝️'))[0]} ×{key_count}"
+    cat_str = "—"
+    if cat_id and cat_count > 0:
+        tpl = next((c for c in balance.get("companions", []) if c["id"] == cat_id), None)
+        cat_str = f"{tpl.get('image', '🐱')} {tpl['name']} ×{cat_count}" if tpl else f"{cat_id} ×{cat_count}"
+
+    text = (
+        f"🎛 <b>КОНСТРУКТОР ПРОМОКОДА:</b> <code>{esc(code)}</code>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"🐟 Рыба: <b>{fish}</b>\n"
+        f"🌿 Мята: <b>{catnip}</b>\n"
+        f"🩹 Хилки: <b>{whiskers}</b>\n"
+        f"🔑 Ключи: <b>{esc(key_str)}</b>\n"
+        f"🐱 Перс / Кот: <b>{esc(cat_str)}</b>\n"
+        f"👥 Лимит активаций: <b>{max_uses}</b>\n\n"
+        "Настройте нужные награды и нажмите «Сохранить»:"
+    )
+    kb = build_keyboard([
+        [
+            InlineKeyboardButton(text=f"🐟 Рыба ({fish})", callback_data="admin_pb_menu_fish"),
+            InlineKeyboardButton(text=f"🌿 Мята ({catnip})", callback_data="admin_pb_menu_catnip"),
+        ],
+        [
+            InlineKeyboardButton(text=f"🩹 Хилки ({whiskers})", callback_data="admin_pb_menu_whiskers"),
+            InlineKeyboardButton(text="🔑 Ключи", callback_data="admin_pb_keys"),
+        ],
+        [
+            InlineKeyboardButton(text="🐱 Перс / Кот", callback_data="admin_pb_cats"),
+            InlineKeyboardButton(text=f"👥 Лимит ({max_uses})", callback_data="admin_pb_menu_max_uses"),
+        ],
+        [InlineKeyboardButton(text="✅ Сохранить промокод", callback_data="admin_pb_save")],
+        [InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_promos")],
+    ], show_nav=False)
+    return text, kb
+
+
 @router.callback_query(F.data == "admin_promos")
 async def cb_admin_promos(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
     if not is_admin(callback.from_user.id):
@@ -353,7 +422,7 @@ async def cb_admin_promos(callback: CallbackQuery, state: FSMContext, balance: d
     else:
         lines = [
             f"{'🟢' if p.active else '🔴'} <code>{esc(p.code)}</code> — "
-            f"+{p.reward_fish}🐟 +{p.reward_catnip}🌿 +{p.reward_whiskers}🩹 "
+            f"{esc(_format_promo_summary(p.reward_fish, p.reward_catnip, p.reward_whiskers, p.extra_rewards, balance))} "
             f"({p.uses_count}/{p.max_uses})"
             for p in promos
         ]
@@ -390,14 +459,43 @@ async def cb_admin_promo_create(callback: CallbackQuery, state: FSMContext, bala
         await _deny(callback)
         return
     await state.set_state(AdminStates.CREATE_PROMO)
+    await state.update_data(promo_draft={
+        "code": "", "fish": 0, "catnip": 0, "whiskers": 0,
+        "key_id": None, "key_count": 0, "cat_id": None, "cat_count": 0, "max_uses": 10,
+    })
     await send_screen(
         callback,
         "➕ <b>Создание промокода</b>\n\n"
-        "Отправьте в формате:\n<code>КОД РЫБА МЯТА ХИЛКИ ЛИМИТ</code>\n"
-        "Например: <code>CAT500 500 25 10 50</code>\n"
-        "(игроки активируют через /promo КОД или кнопку 🎟 Промокод)",
+        "Введите <b>КОД</b> одним словом (например: <code>ARTEM</code> или <code>CAT500</code>) — "
+        "после этого откроется удобная настройка наград (🐟, 🌿, 🩹, 🔑 ключи, 🐱 персы, лимит).\n\n"
+        "<i>(Быстрый формат <code>КОД РЫБА МЯТА ХИЛКИ ЛИМИТ</code> тоже поддерживается.)</i>",
         keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_promos")]], show_nav=False),
     )
+
+
+async def _save_promo_to_db(db_session, code: str, fish: int, catnip: int, whiskers: int, max_uses: int, extra: dict | None) -> None:
+    clean_extra = {k: v for k, v in (extra or {}).items() if v}
+    res = await db_session.execute(select(Promocode).where(Promocode.code == code))
+    existing = res.scalar_one_or_none()
+    if existing:
+        existing.reward_fish = fish
+        existing.reward_catnip = catnip
+        existing.reward_whiskers = whiskers
+        existing.max_uses = max_uses
+        existing.extra_rewards = clean_extra or None
+        existing.active = True
+    else:
+        db_session.add(Promocode(
+            code=code,
+            reward_fish=fish,
+            reward_catnip=catnip,
+            reward_whiskers=whiskers,
+            max_uses=max_uses,
+            uses_count=0,
+            active=True,
+            extra_rewards=clean_extra or None,
+        ))
+    await db_session.commit()
 
 
 @router.message(AdminStates.CREATE_PROMO)
@@ -406,42 +504,272 @@ async def msg_admin_promo_create(message: Message, state: FSMContext, balance: d
         await _deny(message)
         return
     if not message.text:
-        await send_screen(message, "Отправьте параметры промокода текстом.")
+        await send_screen(message, "Отправьте код промокода текстом.")
         return
     parts = message.text.strip().split()
-    if len(parts) != 5 or not all(p.isdigit() for p in parts[1:]):
+    if len(parts) == 5 and all(p.isdigit() for p in parts[1:]):
+        code = parts[0].upper()[:50]
+        fish, catnip, whiskers, limit = (max(0, int(x)) for x in parts[1:])
+        limit = max(1, limit)
+        await _save_promo_to_db(db_session, code, fish, catnip, whiskers, limit, None)
+        await state.set_state(None)
         await send_screen(
             message,
-            "❌ Неверный формат. Пример: <code>CAT500 500 25 10 50</code>",
+            f"✅ Промокод <code>{esc(code)}</code> сохранён: +{fish}🐟 +{catnip}🌿 +{whiskers}🩹 (лимит {limit})",
+            keyboard=build_keyboard([[InlineKeyboardButton(text="🎟 К промокодам", callback_data="admin_promos")]], show_nav=False),
+        )
+        return
+
+    if len(parts) != 1 or len(parts[0]) < 2:
+        await send_screen(
+            message,
+            "❌ Введите <b>КОД</b> одним словом (от 2 символов), например: <code>ARTEM</code>",
             keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_promos")]], show_nav=False),
         )
         return
+
     code = parts[0].upper()[:50]
-    fish, catnip, whiskers, limit = (max(0, int(x)) for x in parts[1:])
-    limit = max(1, limit)
-    res = await db_session.execute(select(Promocode).where(Promocode.code == code))
-    existing = res.scalar_one_or_none()
-    if existing:
-        existing.reward_fish = fish
-        existing.reward_catnip = catnip
-        existing.reward_whiskers = whiskers
-        existing.max_uses = limit
-        existing.active = True
-    else:
-        db_session.add(Promocode(
-            code=code,
-            reward_fish=fish,
-            reward_catnip=catnip,
-            reward_whiskers=whiskers,
-            max_uses=limit,
-            uses_count=0,
-            active=True,
-        ))
-    await db_session.commit()
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {
+        "code": code, "fish": 0, "catnip": 0, "whiskers": 0,
+        "key_id": None, "key_count": 0, "cat_id": None, "cat_count": 0, "max_uses": 10,
+    })
+    draft["code"] = code
+    await state.update_data(promo_draft=draft)
     await state.set_state(None)
+    text, kb = _promo_builder_view(draft, balance)
+    await send_screen(message, text, keyboard=kb)
+
+
+@router.callback_query(F.data == "admin_pb_back")
+async def cb_admin_pb_back(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    data = await state.get_data()
+    draft = data.get("promo_draft")
+    if not draft or not draft.get("code"):
+        await cb_admin_promo_create(callback, state, balance, db_session)
+        return
+    text, kb = _promo_builder_view(draft, balance)
+    await send_screen(callback, text, keyboard=kb)
+
+
+@router.callback_query(F.data.startswith("admin_pb_menu_"))
+async def cb_admin_pb_menu(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    field = callback.data.split("_", 3)[3]
+    presets_map = {
+        "fish": ("🐟 Рыба в промокод", (0, 100, 250, 500, 1000, 2500)),
+        "catnip": ("🌿 Мята в промокод", (0, 10, 25, 50, 100, 250)),
+        "whiskers": ("🩹 Хилки в промокод", (0, 5, 10, 25, 50)),
+        "max_uses": ("👥 Лимит активаций", (1, 5, 10, 25, 50, 100, 500)),
+    }
+    if field not in presets_map:
+        await cb_admin_pb_back(callback, state, balance, db_session)
+        return
+    title, vals = presets_map[field]
+    buttons = [[InlineKeyboardButton(text=str(v), callback_data=f"admin_pb_set_{field}:{v}")] for v in vals]
+    buttons.append([InlineKeyboardButton(text="✏️ Ввести своё число", callback_data=f"admin_pb_custom_{field}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_pb_back")])
     await send_screen(
-        message,
-        f"✅ Промокод <code>{esc(code)}</code> сохранён: +{fish}🐟 +{catnip}🌿 +{whiskers}🩹 (лимит {limit})",
+        callback,
+        f"🎛 <b>{title}</b>\nВыберите значение:",
+        keyboard=build_keyboard(buttons, cols=2, show_nav=False),
+    )
+
+
+@router.callback_query(F.data.startswith("admin_pb_set_"))
+async def cb_admin_pb_set(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    payload = callback.data.split("_", 3)[3]
+    field, val_s = payload.split(":", 1)
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {})
+    if draft and field in ("fish", "catnip", "whiskers", "max_uses"):
+        val = max(1 if field == "max_uses" else 0, int(val_s))
+        draft[field] = val
+        await state.update_data(promo_draft=draft)
+    await cb_admin_pb_back(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data.startswith("admin_pb_custom_"))
+async def cb_admin_pb_custom(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    field = callback.data.split("_", 3)[3]
+    labels = {"fish": "рыбы 🐟", "catnip": "мяты 🌿", "whiskers": "хилок 🩹", "max_uses": "лимита активаций"}
+    await state.update_data(promo_custom_field=field)
+    await state.set_state(AdminStates.PROMO_CUSTOM)
+    await send_screen(
+        callback,
+        f"✏️ Введите целое число для <b>{labels.get(field, field)}</b>:",
+        keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_pb_back")]], show_nav=False),
+    )
+
+
+@router.message(AdminStates.PROMO_CUSTOM)
+async def msg_admin_promo_custom(message: Message, state: FSMContext, balance: dict, db_session):
+    if not is_admin(message.from_user.id):
+        await _deny(message)
+        return
+    raw = (message.text or "").strip()
+    if not raw.isdigit():
+        await send_screen(
+            message,
+            "❌ Введите целое неотрицательное число.",
+            keyboard=build_keyboard([[InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_pb_back")]], show_nav=False),
+        )
+        return
+    data = await state.get_data()
+    field = data.get("promo_custom_field", "fish")
+    draft = dict(data.get("promo_draft") or {})
+    val = int(raw)
+    if field == "max_uses":
+        val = max(1, val)
+    draft[field] = val
+    await state.update_data(promo_draft=draft)
+    await state.set_state(None)
+    text, kb = _promo_builder_view(draft, balance)
+    await send_screen(message, text, keyboard=kb)
+
+
+@router.callback_query(F.data == "admin_pb_keys")
+async def cb_admin_pb_keys(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    buttons = [
+        [
+            InlineKeyboardButton(text="🗝️ Чёрный ×1", callback_data="admin_pb_setkey_case_key:1"),
+            InlineKeyboardButton(text="🗝️ Чёрный ×3", callback_data="admin_pb_setkey_case_key:3"),
+            InlineKeyboardButton(text="🗝️ Чёрный ×5", callback_data="admin_pb_setkey_case_key:5"),
+        ],
+        [
+            InlineKeyboardButton(text="🥈 Серебро ×1", callback_data="admin_pb_setkey_silver_key:1"),
+            InlineKeyboardButton(text="🥈 Серебро ×3", callback_data="admin_pb_setkey_silver_key:3"),
+        ],
+        [
+            InlineKeyboardButton(text="🥇 Золото ×1", callback_data="admin_pb_setkey_gold_key:1"),
+            InlineKeyboardButton(text="🥇 Золото ×2", callback_data="admin_pb_setkey_gold_key:2"),
+        ],
+        [InlineKeyboardButton(text="❌ Убрать ключи", callback_data="admin_pb_setkey_none:0")],
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_pb_back")],
+    ]
+    await send_screen(callback, "🔑 <b>Ключи в промокод</b>\nВыберите тип и количество:", keyboard=build_keyboard(buttons, show_nav=False))
+
+
+@router.callback_query(F.data.startswith("admin_pb_setkey_"))
+async def cb_admin_pb_setkey(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    payload = callback.data.split("_", 3)[3]
+    key_id, cnt_s = payload.split(":", 1)
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {})
+    if key_id == "none" or int(cnt_s) <= 0:
+        draft["key_id"] = None
+        draft["key_count"] = 0
+    else:
+        draft["key_id"] = key_id
+        draft["key_count"] = int(cnt_s)
+    await state.update_data(promo_draft=draft)
+    await cb_admin_pb_back(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data == "admin_pb_cats")
+async def cb_admin_pb_cats(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {})
+    cur_cnt = max(1, int(draft.get("cat_count") or 1))
+    buttons = [
+        [
+            InlineKeyboardButton(text=f"{'✅ ' if cur_cnt == q else ''}×{q}", callback_data=f"admin_pb_catqty_{q}")
+            for q in (1, 3, 5)
+        ]
+    ]
+    for c in balance.get("companions", []):
+        buttons.append([InlineKeyboardButton(
+            text=f"{c.get('image', '🐱')} {c['name']}",
+            callback_data=f"admin_pb_setcat_{c['id']}",
+        )])
+    buttons.append([InlineKeyboardButton(text="❌ Убрать кота", callback_data="admin_pb_setcat_none")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_pb_back")])
+    await send_screen(
+        callback,
+        f"🐱 <b>Выбор кота (перса) в промокод</b>\nТекущее количество: <b>×{cur_cnt}</b> (нажмите на кота):",
+        keyboard=build_keyboard(buttons, cols=2, show_nav=False),
+    )
+
+
+@router.callback_query(F.data.startswith("admin_pb_catqty_"))
+async def cb_admin_pb_catqty(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    qty = max(1, int(callback.data.split("_", 3)[3]))
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {})
+    draft["cat_count"] = qty
+    await state.update_data(promo_draft=draft)
+    await cb_admin_pb_cats(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data.startswith("admin_pb_setcat_"))
+async def cb_admin_pb_setcat(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    cat_id = callback.data.split("_", 3)[3]
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {})
+    if cat_id == "none":
+        draft["cat_id"] = None
+        draft["cat_count"] = 0
+    else:
+        draft["cat_id"] = cat_id
+        draft["cat_count"] = max(1, int(draft.get("cat_count") or 1))
+    await state.update_data(promo_draft=draft)
+    await cb_admin_pb_back(callback, state, balance, db_session)
+
+
+@router.callback_query(F.data == "admin_pb_save")
+async def cb_admin_pb_save(callback: CallbackQuery, state: FSMContext, balance: dict, db_session):
+    if not is_admin(callback.from_user.id):
+        await _deny(callback)
+        return
+    data = await state.get_data()
+    draft = dict(data.get("promo_draft") or {})
+    code = (draft.get("code") or "").strip().upper()
+    if not code:
+        await cb_admin_promo_create(callback, state, balance, db_session)
+        return
+    fish = max(0, int(draft.get("fish", 0)))
+    catnip = max(0, int(draft.get("catnip", 0)))
+    whiskers = max(0, int(draft.get("whiskers", 0)))
+    max_uses = max(1, int(draft.get("max_uses", 10)))
+    extra = {
+        "key_id": draft.get("key_id"),
+        "key_count": int(draft.get("key_count", 0)) if draft.get("key_id") else 0,
+        "cat_id": draft.get("cat_id"),
+        "cat_count": int(draft.get("cat_count", 0)) if draft.get("cat_id") else 0,
+    }
+    await _save_promo_to_db(db_session, code, fish, catnip, whiskers, max_uses, extra)
+    await state.update_data(promo_draft=None)
+    await state.set_state(None)
+    summary = _format_promo_summary(fish, catnip, whiskers, extra, balance)
+    await send_screen(
+        callback,
+        f"✅ Промокод <code>{esc(code)}</code> сохранён!\n🎁 Награда: <b>{esc(summary)}</b> (лимит {max_uses})",
         keyboard=build_keyboard([[InlineKeyboardButton(text="🎟 К промокодам", callback_data="admin_promos")]], show_nav=False),
     )
 

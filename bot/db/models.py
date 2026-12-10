@@ -141,6 +141,7 @@ class Promocode(Base):
     max_uses: Mapped[int] = mapped_column(Integer, default=10)
     uses_count: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    extra_rewards: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

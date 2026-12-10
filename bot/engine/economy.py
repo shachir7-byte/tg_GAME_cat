@@ -1,11 +1,88 @@
+import html
 import time
 import random
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 from zoneinfo import ZoneInfo
 
 DAY_MS = 24 * 60 * 60 * 1000
 MSK = ZoneInfo("Europe/Moscow")
+
+KEY_META_FALLBACK = {
+    "case_key": ("🗝️ Чёрный ключ (Ур.1)", "🗝️"),
+    "silver_key": ("🥈 Серебряный ключ (Ур.2)", "🥈"),
+    "gold_key": ("🥇 Золотой ключ (Ур.3)", "🥇"),
+}
+
+
+def format_item_label(item: dict, escape_html: bool = True) -> str:
+    """Форматирует название предмета без дублирования стартового эмодзи."""
+    img = (item.get("image") or "").strip()
+    name = (item.get("name") or "").strip()
+    base_img = img.rstrip("\ufe0f")
+    safe_name = html.escape(name, quote=False) if escape_html else name
+    if not img:
+        return safe_name
+    if (base_img and name.startswith(base_img)) or name.startswith(("🗝", "🥈", "🥇")):
+        return safe_name
+    return f"{img} {safe_name}".strip()
+
+
+def format_stacked_items(items: list[dict], limit: int = 8, escape_html: bool = True) -> str:
+    """Группирует одинаковые предметы в строку формата `название ×N`."""
+    if not items:
+        return "—"
+    grouped: dict[str, dict] = {}
+    for it in items:
+        key = str(it.get("item_id") or it.get("name") or "")
+        qty = max(1, int(it.get("amount", 1) or 1))
+        if key not in grouped:
+            grouped[key] = {"item": it, "count": 0}
+        grouped[key]["count"] += qty
+    entries = list(grouped.values())
+    parts = []
+    for entry in entries[:limit]:
+        label = format_item_label(entry["item"], escape_html=escape_html)
+        cnt = entry["count"]
+        parts.append(f"{label} ×{cnt}" if cnt > 1 else label)
+    if len(entries) > limit:
+        parts.append(f"и ещё {len(entries) - limit}")
+    return ", ".join(parts)
+
+
+def create_key_item(balance: dict, item_id: str, idx_seed: int = 0) -> Optional[dict]:
+    """Создаёт объект ключа для инвентаря по конфигу магазина."""
+    tpl = next((x for x in balance.get("shop_items", []) if x.get("id") == item_id), None)
+    fb_name, fb_img = KEY_META_FALLBACK.get(item_id, (item_id, "🗝️"))
+    name = tpl["name"] if tpl else fb_name
+    img = "" if name.startswith(("🗝", "🥈", "🥇")) else (tpl.get("image", fb_img) if tpl else fb_img)
+    return {
+        "id": f"{item_id}_{int(time.time() * 1000)}_{idx_seed}",
+        "item_id": item_id,
+        "name": name,
+        "image": img,
+        "type": "key",
+        "amount": 1,
+    }
+
+
+def roll_location_key_id() -> Optional[str]:
+    """Шансы ключа на локациях 8–10: чёрный 50%, серебро 25%, золото 5%."""
+    r = random.random()
+    if r < 0.05:
+        return "gold_key"
+    if r < 0.30:
+        return "silver_key"
+    if r < 0.80:
+        return "case_key"
+    return None
+
+
+def roll_boss_key_id() -> Optional[str]:
+    """Шанс дропа 1 ключа с босса — 40% (пропорция чёрный:серебро:золотой = 50:25:5)."""
+    if random.random() >= 0.40:
+        return None
+    return random.choices(["case_key", "silver_key", "gold_key"], weights=[50, 25, 5], k=1)[0]
 
 from bot.engine.timers import sync_state
 
@@ -112,11 +189,20 @@ def buy_shop_item(state: dict, item: dict, balance: dict, qty: int = 1, currency
         state["energy"] = min(cap, state.get("energy", 0) + amount)
     else:
         for idx in range(amount):
+            if item.get("type") == "key":
+                key_obj = create_key_item(balance, item_id, idx_seed=idx)
+                if key_obj:
+                    state.setdefault("inventory", []).append(key_obj)
+                    continue
+            name_val = item["name"]
+            img_val = item.get("image", "🗝️")
+            if img_val and name_val.startswith(img_val.rstrip("\ufe0f")):
+                img_val = ""
             state.setdefault("inventory", []).append({
                 "id": f"{item_id}_{int(time.time() * 1000)}_{idx}",
                 "item_id": item_id,
-                "name": item["name"],
-                "image": item.get("image", "🗝️"),
+                "name": name_val,
+                "image": img_val,
                 "type": item.get("type", "consumable"),
                 "amount": 1,
             })

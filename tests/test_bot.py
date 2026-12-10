@@ -31,7 +31,14 @@ from bot.engine.clans import (
     get_or_spawn_boss,
     run_monthly_wipe,
 )
-from bot.engine.economy import buy_shop_item, heal_cat
+from bot.engine.economy import (
+    buy_shop_item,
+    heal_cat,
+    format_stacked_items,
+    create_key_item,
+    roll_location_key_id,
+    roll_boss_key_id,
+)
 from bot.engine.nicknames import validate_nickname
 from bot.engine.persistence import load_player_state, save_player_state
 from bot.engine.raid import (
@@ -362,6 +369,59 @@ class TestCatBot(unittest.IsolatedAsyncioTestCase):
             m_adm = _make_message("/admin", admin_id)
             await admin.cmd_admin(m_adm, fsm_adm, self.balance, session)
             self.assertIn("АДМИН-ПАНЕЛЬ", m_adm.answer.call_args[0][0])
+
+            # 8b. Interactive promo builder (keys + cat companion + fish) & redemption
+            await admin.cb_admin_promo_create(_make_callback("admin_promo_create", admin_id), fsm_adm, self.balance, session)
+            await admin.msg_admin_promo_create(_make_message("ARTEM", admin_id), fsm_adm, self.balance, session)
+            self.assertIsNone(await fsm_adm.get_state())
+            await admin.cb_admin_pb_set(_make_callback("admin_pb_set_fish:500", admin_id), fsm_adm, self.balance, session)
+            await admin.cb_admin_pb_setkey(_make_callback("admin_pb_setkey_silver_key:2", admin_id), fsm_adm, self.balance, session)
+            await admin.cb_admin_pb_catqty(_make_callback("admin_pb_catqty_3", admin_id), fsm_adm, self.balance, session)
+            await admin.cb_admin_pb_setcat(_make_callback("admin_pb_setcat_vasya", admin_id), fsm_adm, self.balance, session)
+            await admin.cb_admin_pb_save(_make_callback("admin_pb_save", admin_id), fsm_adm, self.balance, session)
+
+            ok_p, promo_msg = await promo.redeem_promocode(session, uid, "ARTEM", fresh_fsm, self.balance)
+            self.assertTrue(ok_p)
+            self.assertIn("500", promo_msg)
+            self.assertIn("Серебряный ключ", promo_msg)
+            sd_after_promo = await load_player_state(session, uid, fresh_fsm, self.balance)
+            self.assertGreaterEqual(sum(1 for it in sd_after_promo["inventory"] if it.get("item_id") == "silver_key"), 2)
+
+            # 8c. Case key fish daily limit (3/day) vs catnip unlimited, inventory stacking & per-attacker boss CD
+            case_item = next(i for i in self.balance["shop_items"] if i["id"] == "case_key")
+            sd_after_promo["fish"] = 5000
+            sd_after_promo["catnip"] = 200
+            self.assertTrue(buy_shop_item(sd_after_promo, case_item, self.balance, qty=3)["ok"])
+            self.assertFalse(buy_shop_item(sd_after_promo, case_item, self.balance, qty=1)["ok"])  # 4th fish purchase blocked
+            self.assertTrue(buy_shop_item(sd_after_promo, case_item, self.balance, qty=2, currency="catnip_alt")["ok"])
+            k_items = [create_key_item(self.balance, "case_key", idx_seed=i) for i in range(4)]
+            stacked_txt = format_stacked_items(k_items)
+            self.assertEqual(stacked_txt, "🗝️ Чёрный ключ (Ур.1) ×4")  # No double emoji
+
+            # Per-attacker boss 5h cooldown check on fresh clan ("mechanics")
+            await start.cmd_start(_make_message("/start", 77701), _make_fsm(MemoryStorage(), 77701), self.balance, session)
+            await start.cb_nick_random(_make_callback("nick_random", 77701), _make_fsm(MemoryStorage(), 77701), self.balance, session)
+            await start.cb_club(_make_callback("club_mechanics", 77701), _make_fsm(MemoryStorage(), 77701), self.balance, session)
+            fsm_p1 = _make_fsm(MemoryStorage(), 77701)
+            await start.cb_starter(_make_callback("starter_baron_murzzi", 77701), fsm_p1, self.balance, session)
+            sd_p1 = await load_player_state(session, 77701, fsm_p1, self.balance)
+            fsm_p2 = _make_fsm(MemoryStorage(), 77702)
+            sd_p2 = create_initial_state()
+            sd_p2.update({"club": sd_p1["club"], "starter_picked": True})
+            sd_p2["owner_cat"] = create_companion(self.balance["starter_cats"][0], {"is_owner": True, "id": "o2"})
+            ok_b1, _, _ = await attack_clan_boss(session, 77701, sd_p1, "mechanics", self.balance)
+            self.assertTrue(ok_b1)
+            ok_b1_cd, msg_cd, _ = await attack_clan_boss(session, 77701, sd_p1, "mechanics", self.balance)
+            self.assertFalse(ok_b1_cd)
+            self.assertIn("личный КД", msg_cd)
+            ok_b2, _, _ = await attack_clan_boss(session, 77702, sd_p2, "mechanics", self.balance)
+            self.assertTrue(ok_b2)  # Different player in same clan has NO cooldown!
+
+            # Catnip 0..2x multiplier & key drops
+            mults = {inventory.roll_case_catnip_multiplier(10) for _ in range(50)}
+            self.assertTrue(all(0.0 <= m <= 2.0 for m in mults))
+            self.assertIn(roll_location_key_id(), (None, "case_key", "silver_key", "gold_key"))
+            self.assertIn(roll_boss_key_id(), (None, "case_key", "silver_key", "gold_key"))
 
             # Monthly wipe preserves catnip & sphinx_oracle, resets fish/level/ordinary cats/Вожаки
             sd_before_wipe = await load_player_state(session, uid, fresh_fsm, self.balance)

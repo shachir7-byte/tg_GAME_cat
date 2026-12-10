@@ -3,6 +3,7 @@ import time
 from typing import Dict, Any, List, Tuple
 
 from bot.engine.timers import sync_state, get_effective_stats, calc_gear_bonuses, HOUR
+from bot.engine.economy import create_key_item, roll_location_key_id
 
 ROOM_TYPES = ["battle", "stash", "trap", "event", "altar", "miniboss"]
 
@@ -376,6 +377,14 @@ def run_raid(state: dict, location: dict, team: list, balance: dict) -> dict:
         xp_gained += 20 + random.randint(0, 20)
         xp_gained = int(xp_gained * (1 + xp_bonus))
         state["player_xp"] = state.get("player_xp", 0) + xp_gained
+        if 8 <= tier <= 10:
+            loc_key_id = roll_location_key_id()
+            if loc_key_id:
+                loc_key_obj = create_key_item(balance, loc_key_id, idx_seed=len(loot))
+                if loc_key_obj:
+                    loot.append(loc_key_obj)
+                    k_name = loc_key_obj["name"]
+                    log.append(f"🔑 На локации найден ключ: {k_name}!")
         for idx, l in enumerate(loot):
             state.setdefault("inventory", []).append({
                 "id": f"{l['item_id']}_{int(time.time() * 1000)}_{idx}",

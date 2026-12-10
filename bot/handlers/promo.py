@@ -6,7 +6,9 @@ from aiogram.types import Message, CallbackQuery
 from sqlalchemy import select
 
 from bot.db.models import Promocode, PromocodeUsage
+from bot.engine.economy import create_key_item, KEY_META_FALLBACK
 from bot.engine.persistence import load_player_state, save_player_state
+from bot.engine.state import create_companion
 from bot.handlers.base import send_screen, esc
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 
@@ -41,6 +43,28 @@ async def redeem_promocode(db_session, user_id: int, raw_code: str, fsm_state: F
     sd["catnip"] = sd.get("catnip", 0) + promo.reward_catnip
     sd["whiskers"] = sd.get("whiskers", 0) + promo.reward_whiskers
 
+    extra = promo.extra_rewards or {}
+    key_id = extra.get("key_id")
+    key_count = int(extra.get("key_count", 0) or 0)
+    if key_id and key_count > 0:
+        for k_i in range(key_count):
+            k_obj = create_key_item(balance, key_id, idx_seed=k_i)
+            if k_obj:
+                sd.setdefault("inventory", []).append(k_obj)
+
+    cat_id = extra.get("cat_id")
+    cat_count = int(extra.get("cat_count", 0) or 0)
+    cat_label = None
+    if cat_id and cat_count > 0:
+        tpl = next((c for c in balance.get("companions", []) if c["id"] == cat_id), None)
+        if tpl:
+            existing = next((c for c in sd.get("companions", []) if c.get("alive", True) and c.get("template_id") == cat_id), None)
+            if existing:
+                existing["count"] = max(1, int(existing.get("count", 1))) + cat_count
+            else:
+                sd.setdefault("companions", []).append(create_companion(tpl, {"count": cat_count}))
+            cat_label = f"{tpl.get('image', '🐱')} {tpl['name']} ×{cat_count}"
+
     promo.uses_count += 1
     db_session.add(PromocodeUsage(id=f"{code}:{user_id}", code=code, user_id=user_id))
     await save_player_state(db_session, user_id, fsm_state, sd)
@@ -52,6 +76,11 @@ async def redeem_promocode(db_session, user_id: int, raw_code: str, fsm_state: F
         rewards.append(f"+{promo.reward_catnip} 🌿")
     if promo.reward_whiskers:
         rewards.append(f"+{promo.reward_whiskers} 🩹")
+    if key_id and key_count > 0:
+        k_name = KEY_META_FALLBACK.get(key_id, (key_id, "🗝️"))[0]
+        rewards.append(f"+{key_count} {k_name}")
+    if cat_label:
+        rewards.append(cat_label)
     return True, f"🎉 Промокод <code>{esc(code)}</code> активирован!\nНаграда: <b>{' | '.join(rewards) or 'бонус'}</b>"
 
 

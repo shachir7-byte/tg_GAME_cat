@@ -8,6 +8,8 @@ from aiogram.fsm.state import StatesGroup, State
 from bot.keyboards import build_keyboard, InlineKeyboardButton
 from bot.handlers.base import send_screen, esc
 from bot.engine.state import create_companion
+from bot.engine.timers import get_effective_stats, calc_gear_bonuses
+from bot.engine.economy import format_item_label, format_stacked_items, create_key_item
 from bot.engine.persistence import load_player_state, save_player_state
 
 router = Router()
@@ -63,9 +65,10 @@ async def cb_inventory(callback: CallbackQuery, state: FSMContext, balance: dict
             if g["id"] in equipped
         ]
         lines.append(f"🛡 <b>Надето на отряд:</b> {', '.join(gear_names) or '—'}")
-    lines.append(f"🎒 <b>Экипировка в сумке:</b> {len(gears)} шт.")
-    usable_str = ", ".join(f"{u.get('image', '')} {esc(u.get('name', ''))}" for u in usable[:6]) or "—"
-    arts_str = ", ".join(f"{a.get('image', '')} {esc(a.get('name', ''))}" for a in arts[:6]) or "—"
+    gear_detail = f" ({format_stacked_items(gears, limit=5)})" if gears else ""
+    lines.append(f"🎒 <b>Экипировка в сумке:</b> {len(gears)} шт.{gear_detail}")
+    usable_str = format_stacked_items(usable, limit=8)
+    arts_str = format_stacked_items(arts, limit=8)
     lines.append(f"✨ <b>Ключи и находки:</b> {usable_str}")
     lines.append(f"🏺 <b>Артефакты:</b> {arts_str}")
 
@@ -95,8 +98,9 @@ async def cb_inv_activate_packs(callback: CallbackQuery, state: FSMContext, bala
 
     gained_fish, gained_catnip, gained_scrap = 0, 0, 0
     gained_cats = []
+    gained_keys = []
     new_inv = []
-    for it in inv:
+    for idx, it in enumerate(inv):
         if it.get("type") != "reward_pack":
             new_inv.append(it)
             continue
@@ -119,6 +123,14 @@ async def cb_inv_activate_packs(callback: CallbackQuery, state: FSMContext, bala
                         tpl, {"count": cnt, "indestructible": bool(rw.get("indestructible_cat"))}
                     ))
                 gained_cats.append(f"{tpl.get('image', '🐱')} {tpl['name']} ×{cnt}")
+        key_iid = rw.get("key_item_id")
+        key_qty = int(rw.get("key_count", 0))
+        if key_iid and key_qty > 0:
+            for k_i in range(key_qty):
+                key_obj = create_key_item(balance, key_iid, idx_seed=idx * 10 + k_i)
+                if key_obj:
+                    new_inv.append(key_obj)
+                    gained_keys.append(key_obj)
 
     sd["inventory"] = new_inv
     sd["fish"] = sd.get("fish", 0) + gained_fish
@@ -131,6 +143,7 @@ async def cb_inv_activate_packs(callback: CallbackQuery, state: FSMContext, bala
     if gained_catnip: summary.append(f"🌿 +{gained_catnip}")
     if gained_scrap: summary.append(f"🧶 +{gained_scrap}")
     if gained_cats: summary.append(f"🐱 В отряд: {', '.join(gained_cats)}")
+    if gained_keys: summary.append(f"🔑 Ключи: {format_stacked_items(gained_keys, limit=6)}")
     await send_screen(callback, "\n".join(summary), keyboard=build_keyboard([
         [InlineKeyboardButton(text="◀️ В инвентарь", callback_data="screen_inventory")]
     ]))
@@ -231,9 +244,9 @@ async def cb_inv_use_menu(callback: CallbackQuery, state: FSMContext, balance: d
     text = (
         "✨ <b>АКТИВАЦИЯ И КЕЙСЫ</b>\n\n"
         "📦 <b>Шансы контейнеров:</b>\n"
-        "• 🗝️ <b>Ур.1:</b> 150–400 🐟 + 10–35 🌿 + <b>15%</b> кот\n"
-        "• 🥈 <b>Ур.2:</b> 450–1200 🐟 + 30–100 🌿 + <b>25%</b> кот\n"
-        "• 🥇 <b>Ур.3:</b> 750–2000 🐟 + 50–175 🌿 + <b>40%</b> элита/экипа\n\n"
+        "• 🗝️ <b>Ур.1:</b> 80–200 🐟 + 🌿 (0–×2 от удачи) + <b>15%</b> кот\n"
+        "• 🥈 <b>Ур.2:</b> 450–1200 🐟 + 🌿 (0–×2 от удачи) + <b>25%</b> кот\n"
+        "• 🥇 <b>Ур.3:</b> 750–2000 🐟 + 🌿 (0–×2 от удачи) + <b>40%</b> элита/экипа\n\n"
         "<i>Нажмите на ключ, чтобы выбрать открытие 1 / 5 / 10 / Всех / Своего числа:</i>"
     )
     buttons = []
@@ -253,10 +266,38 @@ async def cb_inv_use_menu(callback: CallbackQuery, state: FSMContext, balance: d
     await send_screen(callback, text, keyboard=build_keyboard(buttons))
 
 
-def _roll_single_case(sd: dict, balance: dict, tier: int, idx_seed: int = 0) -> dict:
+def calc_squad_luck(sd: dict, balance: dict) -> int:
+    """Суммарная удача (lck) боеспособного отряда, экипировки и вожаков."""
+    total = int(calc_gear_bonuses(sd, balance).get("lck", 0))
+    total += sum(int(n.get("bonus_luck_flat", 0)) for n in sd.get("npc_hired", []))
+    if sd.get("owner_cat"):
+        total += int(get_effective_stats(sd["owner_cat"], balance).get("lck", 0))
+    for c in sd.get("companions", []):
+        if c and c.get("alive", True) and not c.get("wounded"):
+            total += int(get_effective_stats(c, balance).get("lck", 0))
+    return max(0, total)
+
+
+def roll_case_catnip_multiplier(lck: int) -> float:
+    """Хаотичный множитель мяты от 0 до ×2 с плавным перевесом в плюс от удачи (lck)."""
+    multipliers = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+    base_w = [18.0, 14.0, 15.0, 14.0, 15.0, 10.0, 7.0, 4.0, 3.0]
+    high_w = [8.0, 9.0, 11.0, 13.0, 16.0, 14.0, 13.0, 9.0, 7.0]
+    factor = min(1.0, max(0.0, lck / 120.0))
+    weights = [b + (h - b) * factor for b, h in zip(base_w, high_w)]
+    return random.choices(multipliers, weights=weights, k=1)[0]
+
+
+def _roll_single_case(sd: dict, balance: dict, tier: int, idx_seed: int = 0, lck: int | None = None) -> dict:
     mult = {1: 1, 2: 3, 3: 5}[tier]
-    fish_win = random.randint(150 * mult, 400 * mult)
-    catnip_win = random.randint(10 * mult, 35 * mult)
+    if tier == 1:
+        fish_win = random.randint(80, 200)
+    else:
+        fish_win = random.randint(150 * mult, 400 * mult)
+    base_catnip = random.randint(10 * mult, 35 * mult)
+    squad_lck = calc_squad_luck(sd, balance) if lck is None else lck
+    catnip_mult = roll_case_catnip_multiplier(squad_lck)
+    catnip_win = round(base_catnip * catnip_mult)
     sd["fish"] = sd.get("fish", 0) + fish_win
     sd["catnip"] = sd.get("catnip", 0) + catnip_win
     extras = []
@@ -286,7 +327,7 @@ def _roll_single_case(sd: dict, balance: dict, tier: int, idx_seed: int = 0) -> 
         })
         extras.append(f"{g['image']} {g['name']}")
 
-    return {"fish": fish_win, "catnip": catnip_win, "extras": extras}
+    return {"fish": fish_win, "catnip": catnip_win, "catnip_mult": catnip_mult, "extras": extras}
 
 
 def open_cases_batch(sd: dict, balance: dict, key_item_id: str, qty: int) -> tuple[bool, str]:
@@ -312,20 +353,28 @@ def open_cases_batch(sd: dict, balance: dict, key_item_id: str, qty: int) -> tup
         new_inv.append(it)
     sd["inventory"] = new_inv
 
+    squad_lck = calc_squad_luck(sd, balance)
     total_fish = 0
     total_catnip = 0
+    mults = []
     extra_counts: dict[str, int] = {}
     for i in range(qty):
-        drop = _roll_single_case(sd, balance, tier, idx_seed=i)
+        drop = _roll_single_case(sd, balance, tier, idx_seed=i, lck=squad_lck)
         total_fish += drop["fish"]
         total_catnip += drop["catnip"]
+        mults.append(drop["catnip_mult"])
         for ex in drop["extras"]:
             extra_counts[ex] = extra_counts.get(ex, 0) + 1
 
     extra_list = [f"{name} ×{cnt}" if cnt > 1 else name for name, cnt in extra_counts.items()]
     extra_line = f"\n🎁 Редкий дроп: <b>{', '.join(extra_list)}</b>!" if extra_list else ""
     header = f"📦 Открыт кейс Ур.{tier}!" if qty == 1 else f"📦 Открыто кейсов Ур.{tier}: <b>×{qty}</b>!"
-    return True, f"{header}\nИтого выпало: <b>+{total_fish} 🐟</b> и <b>+{total_catnip} 🌿</b>{extra_line}"
+    if qty == 1:
+        mult_note = f" (ролл 🌿: ×{mults[0]:g}, 🍀 удача {squad_lck})"
+    else:
+        avg_m = sum(mults) / len(mults)
+        mult_note = f" (ср. ролл 🌿: ×{avg_m:.2f}, 🍀 удача {squad_lck})"
+    return True, f"{header}\nИтого выпало: <b>+{total_fish} 🐟</b> и <b>+{total_catnip} 🌿</b>{mult_note}{extra_line}"
 
 
 def _build_case_menu(sd: dict, iid: str) -> tuple[str, list]:

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.db.models import Player, ClanState, ClanMemberContribution, ClanBoss, ClanRaidJob
 from bot.engine.state import create_companion
+from bot.engine.economy import KEY_META_FALLBACK, roll_location_key_id, roll_boss_key_id
 from bot.engine.timers import calc_squad_power, sync_state
 from bot.engine.raid import (
     _is_protected_cat,
@@ -52,6 +53,8 @@ def make_reward_pack(
     cat_tpl_id: Optional[str] = None,
     cat_count: int = 1,
     indestructible_cat: bool = False,
+    key_item_id: Optional[str] = None,
+    key_count: int = 0,
     source: str = "clan",
 ) -> dict:
     return {
@@ -68,6 +71,8 @@ def make_reward_pack(
             "cat_tpl_id": cat_tpl_id,
             "cat_count": int(cat_count),
             "indestructible_cat": bool(indestructible_cat),
+            "key_item_id": key_item_id,
+            "key_count": int(key_count),
         },
     }
 
@@ -353,12 +358,20 @@ async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, bala
     if clan:
         clan.weekly_score = int(clan.weekly_score or 0) + job.sent_power
 
+    raid_key_id = roll_location_key_id() if 8 <= tier <= 10 else None
+    key_note = ""
+    if raid_key_id:
+        k_meta = KEY_META_FALLBACK.get(raid_key_id, (raid_key_id, "🗝️"))
+        key_note = f"\n🔑 Найден ключ: {k_meta[0]}!"
+
     pack = make_reward_pack(
         title=f"[КВ] Награда кланового выезда ({loc['name']})",
         fish=fish_reward,
         catnip=catnip_reward,
         cat_tpl_id=cat_tpl_id,
         cat_count=cat_count,
+        key_item_id=raid_key_id,
+        key_count=1 if raid_key_id else 0,
         source="clan_raid",
     )
     await deliver_reward_pack_to_player(db_session, job.user_id, pack)
@@ -368,7 +381,7 @@ async def resolve_clan_raid_job(db_session: AsyncSession, job: ClanRaidJob, bala
         f"🏴 <b>[КВ / Клановый выезд] Отряд вернулся!</b> ({loc['name']}, {job.sent_pct}% сил)\n"
         f"{outcome_tag}\n"
         f"⭐ Вклад в клан: +{job.sent_power} очков"
-        f"{loss_msg}\n"
+        f"{loss_msg}{key_note}\n"
         "🎁 Награда КВ отправлена в ваш <b>🎒 Инвентарь</b> — зайдите и активируйте!"
     )
     return {"user_id": job.user_id, "text": msg}
@@ -515,6 +528,7 @@ async def get_or_spawn_boss(db_session: AsyncSession, clan_id: str, balance: dic
         boss.expires_at = now + timedelta(hours=24)
         boss.next_spawn_at = None
         boss.damage_log = {}
+        boss.last_hit_at = {}
 
     await db_session.commit()
     return boss, notifs
@@ -543,7 +557,7 @@ async def attack_clan_boss(
         elapsed = (now - last_dt).total_seconds()
         if elapsed < 5 * 3600:
             rem_min = int((5 * 3600 - elapsed) // 60)
-            return False, f"⏳ Перезарядка удара! Осталось {rem_min // 60} ч {rem_min % 60} мин.", notifs
+            return False, f"⏳ Ваш личный КД удара! Осталось {rem_min // 60} ч {rem_min % 60} мин (действует только на атакующего).", notifs
 
     dmg = max(1, calc_squad_power(sd, balance))
     boss.hp = max(0, boss.hp - dmg)
@@ -561,27 +575,37 @@ async def attack_clan_boss(
         if boss.boss_level == 1:
             boss.cooldown_reset_at = now + timedelta(minutes=30)
         cats_pool = balance.get("companions", [])[cfg["cat_tier_min"]:cfg["cat_tier_max"]]
+        killer_key_note = ""
         for p_uid_s in dmg_log.keys():
             p_uid = int(p_uid_s)
             cat_id = random.choice(cats_pool)["id"] if cats_pool else None
+            boss_key_id = roll_boss_key_id()
             pack = make_reward_pack(
                 title=f"Победа над боссом: {cfg['name']}",
                 fish=cfg["reward_fish"],
                 catnip=cfg["reward_catnip"],
                 cat_tpl_id=cat_id,
                 cat_count=cfg["cat_count"] if cat_id else 0,
+                key_item_id=boss_key_id,
+                key_count=1 if boss_key_id else 0,
                 source="boss_win",
             )
             await deliver_reward_pack_to_player(db_session, p_uid, pack)
+            key_line = ""
+            if boss_key_id:
+                k_name = KEY_META_FALLBACK.get(boss_key_id, (boss_key_id, "🗝️"))[0]
+                key_line = f"\n🔑 Выпал ключ: <b>{k_name}</b>!"
+                if p_uid == user_id:
+                    killer_key_note = key_line
             notifs.append({
                 "user_id": p_uid,
                 "text": (
                     f"🏆 Клановый босс <b>{cfg['name']}</b> повержен!\n"
-                    "🎁 Полная награда отправлена в <b>🎒 Инвентарь</b> — зайдите и активируйте!"
+                    f"🎁 Полная награда отправлена в <b>🎒 Инвентарь</b> — зайдите и активируйте!{key_line}"
                 ),
             })
         await db_session.commit()
-        return True, f"💥 Вы нанесли <b>{dmg}</b> урона и добили <b>{cfg['name']}</b>!\n🎁 Награда отправлена в Инвентарь!", notifs
+        return True, f"💥 Вы нанесли <b>{dmg}</b> урона и добили <b>{cfg['name']}</b>!\n🎁 Награда отправлена в Инвентарь!{killer_key_note}", notifs
 
     await db_session.commit()
     return True, f"⚔️ Вы нанесли <b>{dmg}</b> урона боссу <b>{cfg['name']}</b>!\n❤️ Осталось HP: {boss.hp}/{boss.max_hp}", notifs

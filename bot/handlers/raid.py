@@ -160,7 +160,8 @@ async def cb_raid_burn_all(callback: CallbackQuery, state: FSMContext, balance: 
         all_lost.extend(res.get("lostCompanions", []))
 
     await save_player_state(db_session, callback.from_user.id, state, sd)
-    loot_str = ", ".join(f"{l.get('image', '')} {esc(l.get('name', ''))}" for l in all_loot) or "пусто"
+    from bot.engine.economy import format_stacked_items
+    loot_str = format_stacked_items(all_loot, limit=12) if all_loot else "пусто"
     comp_line = f" | 🌿 +{total_comp}" if total_comp > 0 else ""
     lines = [
         f"⚡ <b>Серия обычных вылазок ({completed} из {runs_possible}): {esc(loc.get('name', ''))}</b>",
@@ -197,7 +198,9 @@ async def _show_result(callback: CallbackQuery, result: dict, balance: dict, sd:
         text += f"\n{energy_line}"
     else:
         log_lines = "\n".join(esc(line) for line in result.get("log", []))
-        loot_str = ", ".join(f"{l.get('image', '')} {esc(l.get('name', ''))}" for l in result.get("loot", [])) or "пусто"
+        from bot.engine.economy import format_stacked_items
+        loot_items = result.get("loot", [])
+        loot_str = format_stacked_items(loot_items, limit=12) if loot_items else "пусто"
         header = "⚠️ <b>Обычная вылазка завершена с потерями!</b>" if outcome == "win_with_losses" else "✅ <b>Обычная вылазка завершена!</b>"
         comp_tag = f" | 🌿 +{comp}" if comp > 0 else ""
         loss_line = (

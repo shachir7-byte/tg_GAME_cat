@@ -89,7 +89,8 @@ async def cb_shop_pick(callback: CallbackQuery, state: FSMContext, balance: dict
     else:
         amount = int(item.get("amount", 1))
         unit = "🩹" if item_id == "whiskers_pack" else "🗝️"
-        qtys = (1, 2, 5) if item.get("daily_limit") else (1, 3, 5, 10)
+        lim = int(item.get("daily_limit") or 0)
+        qtys = (1, 2, 3) if lim and lim < 5 else ((1, 2, 5) if lim else (1, 3, 5, 10))
         for qty in qtys:
             within_lim = rem_today is None or qty <= rem_today
             mark = "✅" if (_can_afford_item(sd, item, qty) and within_lim) else "❌"

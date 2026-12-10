@@ -121,7 +121,7 @@
   "shop_items": [
     { "id": "whiskers_pack", "name": "🩹 Хилки (+5)", "type": "consumable", "cost_fish": 30, "amount": 5, "desc": "+5 🩹 хилок для лечения 💊." },
     { "id": "energy_milk", "name": "🥛 Энерго-молоко", "type": "consumable", "cost_catnip": 10, "amount": 50, "desc": "+50 ⚡ энергии." },
-    { "id": "case_key", "name": "🗝️ Чёрный ключ (Ур.1)", "type": "key", "cost_catnip": 25, "amount": 1, "sell_fish": 120, "desc": "Открывает кейс Ур.1 (150–400 🐟, 10–35 🌿, 15% шанс кота)." },
+    { "id": "case_key", "name": "🗝️ Чёрный ключ (Ур.1)", "type": "key", "cost_fish": 250, "cost_catnip_alt": 25, "amount": 1, "daily_limit": 3, "sell_fish": 100, "desc": "Открывает кейс Ур.1 (80–200 🐟, хаотичная 🌿 0–×2 от удачи, 15% шанс кота). Лимит 3/сутки за 🐟 или без лимита за 🌿." },
     { "id": "silver_key", "name": "🥈 Серебряный ключ (Ур.2)", "type": "key", "cost_fish": 500, "cost_catnip_alt": 100, "amount": 1, "daily_limit": 5, "sell_fish": 250, "desc": "Открывает кейс Ур.2 (×3 дроп: 450–1200 🐟, 30–100 🌿, 25% шанс кота). Лимит 5/сутки за 🐟 или без лимита за 🌿." },
     { "id": "gold_key", "name": "🥇 Золотой ключ (Ур.3)", "type": "key", "cost_fish": 1000, "cost_catnip_alt": 200, "amount": 1, "daily_limit": 5, "sell_fish": 500, "desc": "Открывает кейс Ур.3 (×5 дроп: 750–2000 🐟, 50–175 🌿, 40% шанс элитного кота/экипы). Лимит 5/сутки за 🐟 или без лимита за 🌿." }
   ],

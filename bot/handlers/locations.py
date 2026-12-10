@@ -235,7 +235,7 @@ async def cb_boss(callback: CallbackQuery, state: FSMContext, balance: dict, db_
     rem_h = max(0, int((exp - now).total_seconds() // 3600))
     my_dmg = (boss.damage_log or {}).get(str(callback.from_user.id), 0)
 
-    cd_line = "🟢 Удар готов!"
+    cd_line = "🟢 Ваш личный удар готов! (КД 5 ч включается только у того, кто ударил)"
     last_s = (boss.last_hit_at or {}).get(str(callback.from_user.id))
     if last_s:
         last_dt = datetime.fromisoformat(last_s)
@@ -244,21 +244,36 @@ async def cb_boss(callback: CallbackQuery, state: FSMContext, balance: dict, db_
         elapsed = (now - last_dt).total_seconds()
         if elapsed < 5 * 3600:
             rem_m = int((5 * 3600 - elapsed) // 60)
-            cd_line = f"⏳ КД удара: {rem_m // 60} ч {rem_m % 60} мин"
+            cd_line = f"⏳ Ваш личный КД удара: {rem_m // 60} ч {rem_m % 60} мин (остальные игроки клана без КД могут бить)"
+
+    if boss.hp <= 0:
+        nsp = boss.next_spawn_at if boss.next_spawn_at and boss.next_spawn_at.tzinfo else (
+            boss.next_spawn_at.replace(tzinfo=timezone.utc) if boss.next_spawn_at else now
+        )
+        next_min = max(1, int((nsp - now).total_seconds() // 60))
+        timer_line = f"💀 Босс побеждён! Следующий появится через ~<b>{next_min} мин</b>"
+        if boss.cooldown_reset_at:
+            cdr = boss.cooldown_reset_at if boss.cooldown_reset_at.tzinfo else boss.cooldown_reset_at.replace(tzinfo=timezone.utc)
+            if cdr > now:
+                timer_line += f"\n🔄 Сброс личных КД клана через ~{max(1, int((cdr - now).total_seconds() // 60))} мин"
+        atk_label = f"⏳ Респавн через ~{next_min} мин"
+    else:
+        timer_line = f"⏱ До ухода босса: ~{rem_h} ч"
+        atk_label = "⚔️ Ударить босса"
 
     text = (
         f"🐉 <b>КЛАНОВЫЙ БОСС: {esc(cfg['name'])}</b>\n"
         f"🏛 Клан: {esc(club.get('name', clan_id))}\n\n"
         f"❤️ HP: <b>{boss.hp} / {boss.max_hp}</b>\n"
-        f"⏱ До ухода босса: ~{rem_h} ч\n"
+        f"{timer_line}\n"
         f"⚔️ Ваш урон по боссу: <b>{my_dmg}</b>\n"
         f"{cd_line}\n\n"
-        f"🎁 Награда за победу: <b>{cfg['reward_fish']} 🐟 | {cfg['reward_catnip']} 🌿 | {cfg['cat_count']} котов</b>\n"
+        f"🎁 Награда за победу: <b>{cfg['reward_fish']} 🐟 | {cfg['reward_catnip']} 🌿 | {cfg['cat_count']} котов | 40% ключ</b>\n"
         "<i>(Если не успеть за 24ч — награда делится наполовину и уходит в Инвентарь)</i>"
     )
     await save_player_state(db_session, callback.from_user.id, state, sd)
     await send_screen(callback, text, keyboard=build_keyboard([
-        [InlineKeyboardButton(text="⚔️ Ударить босса", callback_data="boss_attack")],
+        [InlineKeyboardButton(text=atk_label, callback_data="boss_attack")],
         [InlineKeyboardButton(text="🔄 Обновить", callback_data="screen_boss")],
         [InlineKeyboardButton(text="◀️ К локациям", callback_data="screen_locations")],
     ]))
